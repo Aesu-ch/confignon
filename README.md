@@ -1,96 +1,108 @@
-# Extérieur — Confignon
+# Confignon
 
-Mood board de validation pour l'extérieur des deux villas jumelles de Confignon.
-L'intérieur appartient à chaque famille ; **l'extérieur doit s'accorder entre les
-Lovera et les Walder**. Cette app sert à ça et à rien d'autre.
+Mood board des deux villas jumelles de Confignon. Trois espaces : **Lovera ·
+intérieur**, **Walder · intérieur**, et **Extérieur · partagé** — les intérieurs
+appartiennent à chaque famille, l'extérieur doit s'accorder entre les deux.
 
-Chaque famille dépose des photos de ce qu'elle aimerait, et chaque famille donne
-son avis sur **toutes** les photos, y compris les siennes. Le statut n'est jamais
-saisi à la main : il se déduit des deux avis.
+Chaque espace contient des **pièces** — salle de bain, entrée, dressing, couloir,
+porte d'entrée, n'importe quelle partie de la maison. Chaque pièce a sa
+description et autant de photos qu'on veut, chacune avec sa légende. Une carte
+spéciale en tête de grille porte la **description de la maison** en texte
+enrichi.
 
-| Avis Lovera | Avis Walder | Statut |
-|---|---|---|
-| Oui | Oui | **Validé** |
-| un « Non » d'un côté | — | **Écarté** |
-| manque un avis | — | En attente |
-| le reste | — | À discuter |
+## Comment ça s'utilise
 
-Un seul « Non » suffit à écarter une photo — c'est volontaire : si une famille ne
-veut pas, la façade ne se fera pas. Un refus sans motif est signalé dans
-l'interface, parce qu'un « non » sans raison ne fait pas avancer la discussion.
+1. On ouvre la page, on entre le mot de passe. Une seule fois par appareil.
+2. On choisit un mood board. Le toggle en haut permet d'en changer sans revenir
+   en arrière.
+3. On clique une pièce pour la regarder : sa description, puis une mosaïque de
+   photos. Un appui sur une photo l'ouvre en plein écran avec sa légende.
 
-## Qui est qui
+Il y a deux endroits où l'on modifie, et ils ne se mélangent pas :
 
-Pas de comptes, pas d'emails, pas de mots de passe. Quatre prénoms sont inscrits
-en dur dans `app.js` :
-
-| Prénom | Villa |
+| Bouton | Ce qu'il ouvre |
 |---|---|
-| Naomi | Lovera |
-| Antoine | Lovera |
-| Eleonore | Walder |
-| Basile | Walder |
+| **Modifier** sur un mood board | ajouter une pièce, supprimer une pièce |
+| **Modifier** dans une pièce | photos, légendes, nom et description de la pièce |
 
-On tape son prénom, l'app sait de quel côté on vote, et le prénom est mémorisé
-dans le navigateur — on ne le retape plus. La saisie tolère la casse et les
-accents (« éléonore » fonctionne). Pour ajouter ou retirer quelqu'un, il n'y a
-que la constante `PEOPLE` en haut de `app.js` à modifier.
+Pendant qu'on modifie un board, les deux autres sont verrouillés : on ne touche
+pas chez les voisins par distraction.
 
-Chacun ne peut voter que pour sa propre villa, et ne modifier ou supprimer que
-ses propres photos.
+Les suppressions sont immédiates, sans fenêtre de confirmation, mais un bandeau
+**Annuler** reste sept secondes en bas de l'écran. Tant qu'il est là, rien n'est
+perdu : la ligne revient et les fichiers n'ont pas bougé.
 
-## Ce que ce modèle protège, et ce qu'il ne protège pas
+## Le mot de passe
 
-Le prénom dit **qui agit**. Il ne protège **rien** : qui connaît l'adresse de la
-page peut voir le mood board et y écrire. C'est un choix assumé — des photos
-d'inspiration de façade ne sont pas des données sensibles, et le confort valait
-plus que la serrure.
+Un seul mot de passe, partagé entre les quatre. Il **n'est pas dans le code** :
+il vit dans l'authentification Supabase, et la page se contente de le lui
+soumettre. Sans lui, la base ne rend rien — ni les pièces, ni les légendes, ni
+les descriptions.
 
-Deux conséquences à garder en tête :
+Ce que ça protège et ce que ça ne protège pas :
 
-- l'adresse de la page est à traiter comme un lien de partage privé ;
-- rien n'empêche techniquement quelqu'un de voter au nom d'une autre personne
-  en tapant son prénom. À quatre personnes d'une même famille, c'est sans objet.
+- un inconnu qui tombe sur l'adresse ne voit rien et ne peut rien supprimer ;
+- les **fichiers photo** restent servis par un bucket public, pour que le CDN
+  les mette en cache et qu'elles s'affichent vite. Leurs adresses sont des UUID,
+  donc non devinables, mais une adresse de photo partagée reste ouvrable sans
+  mot de passe. C'est le prix de la rapidité, assumé pour des photos
+  d'inspiration.
 
-Si cela devait changer un jour, la correction n'est pas un gros chantier : passer
-le partage par un lien contenant une clé, vérifiée côté base, sans rien demander
-à taper de plus.
+Pour changer le mot de passe : tableau de bord Supabase → Authentication →
+l'utilisateur `maison@confignon.ch` → réinitialiser. Rien à redéployer.
 
-Le reste du projet Supabase (recettes, articles d'un autre site) reste fermé :
-seules les tables préfixées `confignon_` et le bucket `confignon-photos` sont
-ouverts.
+## Les photos
+
+Elles sont redimensionnées et converties en **WebP sur l'appareil** avant
+l'envoi, en deux tailles : une vignette de 900 px pour les grilles, une grande
+de 1800 px pour le plein écran. L'original n'est pas conservé.
+
+Conséquences voulues :
+
+- envoyer depuis un téléphone en 4G prend quelques secondes au lieu d'une
+  minute — on envoie ~400 Ko au lieu de 5 Mo ;
+- une grille de vingt pièces se charge en quelques centaines de kilo-octets ;
+- le HEIC des iPhone devient visible sur Android et sur n'importe quel
+  navigateur, puisqu'il est converti à l'envoi ;
+- le gigaoctet gratuit de Supabase tient environ deux mille photos.
 
 ## Technique
 
-Page statique servie par GitHub Pages, sans build ni dépendance à installer.
-Trois fichiers : `index.html`, `styles.css`, `app.js`. Les bibliothèques
-(supabase-js, JSZip) viennent d'un CDN.
+Page statique servie par GitHub Pages. Aucun build, aucune dépendance à
+installer. Trois fichiers :
 
-Données dans Supabase : tables `confignon_items` et `confignon_verdicts`, vue
-`confignon_board` qui calcule le statut. Photos dans le bucket
-`confignon-photos`, **sans transformation ni recompression**, pour que l'export
-rende les fichiers d'origine.
+- `index.html` — la coquille et les polices ;
+- `styles.css` — toute la mise en forme, mode sombre compris ;
+- `app.js` — l'application entière.
+
+La seule bibliothèque est `supabase-js`, chargée depuis un CDN. L'adresse de
+l'écran courant vit dans le `#` de l'URL, pour que le bouton retour du téléphone
+fasse ce qu'on attend de lui.
+
+### Données
+
+Projet Supabase **Baby Miam** (`gfpffprwjxkkfxxelgiw`), partagé avec un autre
+site — tout est préfixé pour rester cloisonné :
+
+| Objet | Rôle |
+|---|---|
+| `confignon_rooms` | les pièces : board, nom, description, ordre |
+| `confignon_photos` | les photos : pièce, chemins vignette et grande, légende, ordre |
+| `confignon_descriptions` | une description de maison par board, en HTML |
+| bucket `confignon-photos` | les fichiers, rangés en `board/pièce/photo` |
+
+Lecture et écriture sont réservées au rôle `authenticated` : sans session, les
+trois tables ne renvoient rien. Le reste du projet (recettes, articles) reste
+fermé de son côté, derrière sa propre règle `is_admin()`, que ce compte ne
+satisfait pas.
 
 La clé Supabase présente dans `app.js` est la clé **publiable** : elle est faite
-pour vivre dans la page.
+pour vivre dans la page et ne donne accès à rien sans session.
 
-## Export
+## Développement
 
-Le bouton **Exporter tout** produit un ZIP contenant :
+```bash
+python3 -m http.server 8765
+```
 
-- toutes les photos dans leur **fichier d'origine**, octet pour octet, sans
-  recompression ni redimensionnement, rangées en dossiers par catégorie et
-  nommées `statut__titre__prénom.ext` ;
-- `recapitulatif.csv` — titre, catégorie, qui l'a proposée, statut, les deux
-  votes avec le prénom de qui a tranché, les deux motifs, lien source, date,
-  nom et taille d'origine. Séparateur point-virgule et BOM UTF-8, donc lisible
-  directement dans Excel.
-
-C'est l'assurance anti-enfermement : à tout moment vous récupérez l'intégralité
-du contenu, utilisable tel quel par un architecte ou une entreprise.
-
-## Catégories
-
-Fenêtres & menuiseries · Façade & crépi · Toiture · Volets & stores ·
-Garde-corps · Portail & clôture · Terrasse · Éclairage extérieur ·
-Couleurs & teintes · Divers
+Puis `http://localhost:8765`. Il n'y a rien d'autre à lancer.

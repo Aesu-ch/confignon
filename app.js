@@ -1,514 +1,666 @@
-/* Extérieur — Confignon
-   Mood board de validation à deux familles : chacune propose, chacune tranche.
+/* Confignon — mood board des deux villas jumelles.
 
-   Pas de comptes, pas de mots de passe : quatre prénoms connus d'avance.
-   Le prénom sert à savoir QUI agit et de quel côté il vote. Il ne protège
-   rien : qui a l'adresse de la page a accès au mood board. C'est un choix
-   assumé, les photos d'inspiration de façade n'étant pas des données
-   sensibles. */
+   Trois espaces : l'intérieur Lovera, l'intérieur Walder, et l'extérieur
+   partagé qui doit s'accorder entre les deux familles. Chaque espace contient
+   des pièces, chaque pièce des photos légendées, plus une description libre.
+
+   Un seul mot de passe, demandé à l'ouverture et retenu par l'appareil. Il ne
+   vit pas dans ce fichier : il est vérifié par Supabase, et sans lui la base
+   ne rend rien du tout — ni les pièces, ni les légendes.
+
+   Les photos sont redimensionnées et converties en WebP sur l'appareil avant
+   l'envoi : une vignette pour les grilles, une grande pour le plein écran.
+   Un envoi depuis un téléphone en 4G passe ainsi en quelques secondes. */
 
 const SUPABASE_URL = "https://gfpffprwjxkkfxxelgiw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_B1S4ltR6agTUBMi9cn2jqg_d5ZamIV3";
 const BUCKET       = "confignon-photos";
 
-/* Les quatre personnes et leur villa. Pour en ajouter ou en retirer une,
-   il n'y a que cette liste à modifier. */
-const PEOPLE = {
-  Naomi:    "lovera",
-  Antoine:  "lovera",
-  Eleonore: "walder",
-  Basile:   "walder",
+/* Le compte est partagé : l'adresse ne protège rien et ne sert qu'à le nommer,
+   seul le mot de passe compte et il n'apparaît nulle part ici. */
+const ACCOUNT = "maison@confignon.ch";
+
+const BOARDS = {
+  lovera:    "Lovera · intérieur",
+  walder:    "Walder · intérieur",
+  exterieur: "Extérieur · partagé",
 };
+
+const THUMB_SIDE = 900;   // vignettes des grilles
+const LARGE_SIDE = 1800;  // plein écran
+const GRACE_MS   = 7000;  // délai avant qu'une suppression devienne définitive
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
+  auth: { persistSession: true, autoRefreshToken: true },
 });
 
-const CATEGORIES = {
-  fenetres:    "Fenêtres & menuiseries",
-  facade:      "Façade & crépi",
-  toiture:     "Toiture",
-  volets:      "Volets & stores",
-  garde_corps: "Garde-corps",
-  portail:     "Portail & clôture",
-  terrasse:    "Terrasse",
-  eclairage:   "Éclairage extérieur",
-  couleurs:    "Couleurs & teintes",
-  divers:      "Divers",
-};
+const app = document.getElementById("app");
+const picker = document.getElementById("picker");
 
-const FAMILIES = { lovera: "Lovera", walder: "Walder" };
-const STATUSES = { valide: "Validé", a_discuter: "À discuter", en_attente: "En attente", ecarte: "Écarté" };
-const VOTES    = { oui: "Oui", peutetre: "?", non: "Non" };
-const STORAGE_KEY = "confignon.prenom";
-
-let myName   = null;   // "Naomi"
-let myFamily = null;   // "lovera"
-let rows     = [];
-let filterCat = "all";
-let filterStatus = "all";
-
-const $  = (s) => document.querySelector(s);
-const $$ = (s) => Array.from(document.querySelectorAll(s));
+let entered = false;      // session Supabase valide
+let board = null;         // clé du mood board ouvert
+let rooms = [];           // pièces du board courant, photos incluses
+let description = "";     // description de la maison, pour ce board
+let roomId = null;        // pièce ouverte
+let edit = false;         // mode modification, lié à l'écran courant
+let loading = false;
 
 /* ------------------------------------------------------------------ outils */
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const room = () => rooms.find((r) => r.id === roomId);
+
+/* Le bucket est public : l'URL se construit sans signature, et le CDN peut
+   la mettre en cache. Les chemins sont des UUID, donc non devinables. */
+const photoUrl = (path) =>
+  `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
+
+function stripTags(html) {
+  const d = document.createElement("div");
+  d.innerHTML = html || "";
+  return (d.textContent || "").trim();
 }
 
-function show(el, msg, kind) {
-  el.textContent = msg;
-  el.className = "msg" + (kind ? " " + kind : "");
-  el.hidden = !msg;
-}
-
-/** Sans accents ni casse, pour comparer « eleonore » et « Éléonore ». */
-function fold(s) {
-  return String(s || "").normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
-}
-
-/** Retrouve le prénom officiel à partir de ce qui a été tapé. */
-function matchPerson(input) {
-  const f = fold(input);
-  return Object.keys(PEOPLE).find((name) => fold(name) === f) || null;
-}
-
-function extOf(name, mime) {
-  const m = /\.([a-z0-9]{2,5})$/i.exec(name || "");
-  if (m) return m[1].toLowerCase();
-  return (mime || "").split("/")[1] || "jpg";
-}
-
-function slug(s) {
-  return String(s || "sans-titre")
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60) || "sans-titre";
-}
-
-/** Le bucket est public : l'URL d'une photo se construit sans signature. */
-function photoUrl(path) {
-  return `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
-}
-
-/* ----------------------------------------------------------- qui êtes-vous */
-
-function openGate(msg, kind) {
-  $("#app").hidden = true;
-  $("#gate").hidden = false;
-  $("#who-list").innerHTML = Object.keys(PEOPLE)
-    .map((n) => `<option value="${esc(n)}">`).join("");
-  if (msg) show($("#gate-msg"), msg, kind); else show($("#gate-msg"), "");
-}
-
-function enter(name) {
-  myName = name;
-  myFamily = PEOPLE[name];
-  try { localStorage.setItem(STORAGE_KEY, name); } catch (e) { /* navigation privée */ }
-  $("#gate").hidden = true;
-  $("#app").hidden = false;
-  $("#whoami").textContent = `${myName} · famille ${FAMILIES[myFamily]}`;
-  loadBoard();
-}
-
-$("#who-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = matchPerson($("#who-input").value);
-  if (!name) {
-    return show($("#gate-msg"),
-      "Ce prénom n'est pas dans la liste. Attendu : " + Object.keys(PEOPLE).join(", ") + ".", "err");
+function toast(message, undoLabel, onUndo, isError) {
+  document.querySelectorAll(".toast").forEach((t) => t.remove());
+  const t = document.createElement("div");
+  t.className = "toast" + (isError ? " err" : "");
+  const span = document.createElement("span");
+  span.textContent = message;
+  t.appendChild(span);
+  if (undoLabel) {
+    const b = document.createElement("button");
+    b.textContent = undoLabel;
+    b.onclick = () => { t.remove(); onUndo(); };
+    t.appendChild(b);
   }
-  enter(name);
-});
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), undoLabel ? GRACE_MS : 5000);
+  return t;
+}
 
-$("#btn-signout").addEventListener("click", () => {
-  try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-  myName = null; myFamily = null;
-  $("#who-input").value = "";
-  openGate();
-});
+const oops = (e) =>
+  toast(typeof e === "string" ? e : (e?.message || "Échec de l'enregistrement."), null, null, true);
 
-/* ------------------------------------------------------------- chargement */
+/* -------------------------------------------------------------- navigation */
+
+/* L'adresse porte l'écran courant pour que le bouton retour du téléphone
+   fasse ce qu'on attend de lui. */
+function readHash() {
+  const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+  return { board: BOARDS[parts[0]] ? parts[0] : null, room: parts[1] || null };
+}
+
+function go(b, r) {
+  const h = b ? "#/" + b + (r ? "/" + r : "") : "#/";
+  if (location.hash === h) route(); else location.hash = h;
+}
+
+async function route() {
+  const want = readHash();
+  edit = false;
+
+  if (!entered) return renderGate();
+
+  if (!want.board) { board = null; roomId = null; return renderHome(); }
+
+  if (want.board !== board) {
+    board = want.board;
+    roomId = null;
+    rooms = [];
+    description = "";
+    loading = true;
+    render();            // barre et squelette tout de suite, données ensuite
+    await loadBoard();
+  }
+  roomId = want.room;
+
+  if (roomId === "description") return renderDescription();
+  if (roomId && !room()) { go(board); return; }
+  render();
+}
+
+function render() {
+  if (!entered) return renderGate();
+  if (!board) return renderHome();
+  if (roomId === "description") return renderDescription();
+  if (roomId) return renderRoom();
+  return renderBoard();
+}
+
+/* ------------------------------------------------------------------ entrée */
+
+function renderGate(error) {
+  app.innerHTML =
+    '<div class="gate"><form id="gate-form" autocomplete="off">' +
+      '<div class="mk">Confignon</div>' +
+      "<p>Mood board des deux villas. Entrez le mot de passe pour ouvrir la page.</p>" +
+      '<input type="password" id="gate-pw" inputmode="numeric" aria-label="Mot de passe" autocomplete="current-password">' +
+      (error ? '<p class="msg err" style="margin:0">' + esc(error) + "</p>" : "") +
+      '<button type="submit" class="btn solid" id="gate-ok">Entrer</button>' +
+      '<span class="mono">Une seule fois par appareil</span>' +
+    "</form></div>";
+
+  const input = app.querySelector("#gate-pw");
+  input.focus();
+
+  app.querySelector("#gate-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = app.querySelector("#gate-ok");
+    btn.disabled = true;
+    btn.textContent = "Un instant…";
+    const { error: err } = await sb.auth.signInWithPassword({
+      email: ACCOUNT, password: input.value,
+    });
+    if (err) {
+      return renderGate(/Invalid/i.test(err.message)
+        ? "Mot de passe incorrect."
+        : "Connexion impossible : " + err.message);
+    }
+    entered = true;
+    route();
+  };
+}
+
+/* ---------------------------------------------------------------- lectures */
 
 async function loadBoard() {
-  const { data, error } = await sb
-    .from("confignon_board")
-    .select("*")
-    .order("created_at", { ascending: false });
+  loading = true;
+  const { data: rws, error: e1 } = await sb
+    .from("confignon_rooms")
+    .select("id,name,description,position,created_at")
+    .eq("board", board)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
 
-  if (error) {
-    $("#board").innerHTML =
-      `<p class="msg err">Lecture impossible : ${esc(error.message)}</p>`;
-    return;
+  if (e1) { loading = false; rooms = []; render(); return oops(e1); }
+
+  const ids = (rws || []).map((r) => r.id);
+  let photos = [];
+  if (ids.length) {
+    const { data: phs, error: e2 } = await sb
+      .from("confignon_photos")
+      .select("id,room_id,thumb_path,large_path,caption,position,created_at")
+      .in("room_id", ids)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (e2) oops(e2); else photos = phs || [];
   }
 
-  rows = (data || []).map((r) => ({ ...r, url: photoUrl(r.storage_path) }));
-  renderScore();
-  renderFilters();
-  renderBoard();
-}
-
-/* --------------------------------------------------------------- rendu */
-
-function renderScore() {
-  const count = (s) => rows.filter((r) => r.statut === s).length;
-  const cells = [
-    ["Photos", rows.length, ""],
-    ["Validé", count("valide"), "valide"],
-    ["À discuter", count("a_discuter"), "a_discuter"],
-    ["En attente", count("en_attente"), "en_attente"],
-    ["Écarté", count("ecarte"), "ecarte"],
-  ];
-  $("#scoreboard").innerHTML = cells.map(([label, n, cls]) =>
-    `<div class="score ${cls}"><div class="score-n">${n}</div><div class="score-l">${esc(label)}</div></div>`
-  ).join("");
-}
-
-function renderFilters() {
-  const used = {};
-  rows.forEach((r) => { used[r.category] = (used[r.category] || 0) + 1; });
-
-  $("#filter-cat").innerHTML = [
-    `<button class="chip ${filterCat === "all" ? "is-on" : ""}" data-cat="all">Toutes (${rows.length})</button>`
-  ].concat(Object.entries(CATEGORIES)
-    .filter(([k]) => used[k])
-    .map(([k, label]) =>
-      `<button class="chip ${filterCat === k ? "is-on" : ""}" data-cat="${k}">${esc(label)} (${used[k]})</button>`)
-  ).join("");
-
-  $("#filter-status").innerHTML = [
-    `<button class="chip ${filterStatus === "all" ? "is-on" : ""}" data-status="all">Tous les statuts</button>`
-  ].concat(Object.entries(STATUSES).map(([k, label]) =>
-    `<button class="chip ${filterStatus === k ? "is-on" : ""}" data-status="${k}">${esc(label)}</button>`)
-  ).join("");
-
-  $$("#filter-cat .chip").forEach((c) => c.addEventListener("click", () => {
-    filterCat = c.dataset.cat; renderFilters(); renderBoard();
+  rooms = (rws || []).map((r) => ({
+    ...r, photos: photos.filter((p) => p.room_id === r.id),
   }));
-  $$("#filter-status .chip").forEach((c) => c.addEventListener("click", () => {
-    filterStatus = c.dataset.status; renderFilters(); renderBoard();
-  }));
+
+  const { data: d } = await sb
+    .from("confignon_descriptions").select("html").eq("board", board).maybeSingle();
+  description = (d && d.html) || "";
+
+  loading = false;
+  render();
 }
 
-function visibleRows() {
-  return rows.filter((r) =>
-    (filterCat === "all" || r.category === filterCat) &&
-    (filterStatus === "all" || r.statut === filterStatus));
+/* ---------------------------------------------------------------- accueil */
+
+function renderHome() {
+  app.innerHTML =
+    '<div class="home-head"><div class="mk">Confignon</div>' +
+    '<div class="sub">deux villas jumelles</div></div>' +
+    '<div class="bands">' +
+    Object.keys(BOARDS).map((k) =>
+      '<button class="band' + (k === "exterieur" ? " accent" : "") + '" data-board="' + k + '">' +
+      '<span class="nm">' + esc(BOARDS[k]) + "</span>" +
+      '<span class="ct">ouvrir</span></button>').join("") +
+    "</div>";
+
+  app.querySelectorAll("[data-board]").forEach((el) =>
+    el.onclick = () => go(el.dataset.board));
 }
 
-function verdictBlock(row, family) {
-  const vote = family === "lovera" ? row.vote_lovera : row.vote_walder;
-  const note = family === "lovera" ? row.note_lovera : row.note_walder;
-  const par  = family === "lovera" ? row.par_lovera  : row.par_walder;
-  const mine = family === myFamily;
-
-  const buttons = Object.entries(VOTES).map(([v, label]) =>
-    `<button class="vote ${vote === v ? "on-" + v : ""}" data-id="${row.id}"
-             data-family="${family}" data-vote="${v}" ${mine ? "" : "disabled"}
-             title="${mine ? "Cliquez à nouveau pour retirer votre avis" : "Réservé à la famille " + FAMILIES[family]}"
-            >${label}</button>`).join("");
-
-  let noteHtml = "";
-  if (mine) {
-    noteHtml = `<div class="note"><textarea data-note-id="${row.id}" data-note-family="${family}"
-        placeholder="${vote === "non" ? "Pourquoi ? (nécessaire pour un refus)" : "Remarque, précision…"}"
-        >${esc(note)}</textarea></div>`;
-    if (vote === "non" && !note) {
-      noteHtml += `<p class="note-warn">Un refus sans motif ne fait pas avancer la discussion.</p>`;
-    }
-  } else if (note) {
-    noteHtml = `<p class="note-read">« ${esc(note)} »</p>`;
-  }
-
-  return `<div class="verdict">
-    <div class="verdict-head">
-      <span class="verdict-fam ${mine ? "mine" : ""}">${esc(FAMILIES[family])}${mine ? " (vous)" : ""}${par && !mine ? " · " + esc(par) : ""}</span>
-      <span class="votes">${buttons}</span>
-    </div>
-    ${noteHtml}
-  </div>`;
-}
+/* ------------------------------------------------------------- un board */
 
 function renderBoard() {
-  const list = visibleRows();
-  $("#empty").hidden = list.length > 0;
+  const pills = Object.keys(BOARDS).map((k) =>
+    '<button class="pill' + (k === board ? " on" : "") + '" data-go="' + k + '"' +
+    (edit && k !== board ? " disabled" : "") + ">" +
+    esc(BOARDS[k].split(" · ")[0]) + (edit && k !== board ? " ⌁" : "") + "</button>").join("");
 
-  $("#board").innerHTML = list.map((row) => {
-    const own = row.created_by === myName;
-    return `<article class="card statut-${row.statut}">
-      <figure class="card-figure">
-        <img src="${esc(row.url)}" alt="${esc(row.title)}" loading="lazy"
-             data-fallback="${esc(row.original_name || "")}">
-        <span class="badge ${row.statut}">${esc(STATUSES[row.statut])}</span>
-      </figure>
-      <div class="card-body">
-        <p class="card-title" ${own ? 'contenteditable="true" spellcheck="false"' : ""}
-           data-title-id="${row.id}">${esc(row.title)}</p>
-        <p class="card-meta">
-          <span>${esc(CATEGORIES[row.category] || row.category)}</span>
-          <span>·</span>
-          <span>proposé par ${esc(row.created_by)} (${esc(FAMILIES[row.proposed_by])})</span>
-          ${row.source_url ? `<span>·</span><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}
-        </p>
-        ${verdictBlock(row, "lovera")}
-        ${verdictBlock(row, "walder")}
-        <div class="card-foot">
-          <span class="saving" data-saving="${row.id}"></span>
-          ${own ? `<button class="btn-link" data-delete="${row.id}">Supprimer</button>` : ""}
-        </div>
-      </div>
-    </article>`;
-  }).join("");
+  const preview = stripTags(description);
+  const cards = [];
 
-  wireCards();
-}
+  if (edit) {
+    cards.push('<div class="cardwrap"><button class="card new" id="new-room">' +
+      '<span class="plus">+</span><span>Nouvelle pièce</span></button></div>');
+  }
 
-/* ------------------------------------------------------------ interactions */
+  cards.push('<div class="cardwrap"><button class="card desc" data-open="description">' +
+    '<span class="doc">¶</span>' +
+    '<span class="lines"><span></span><span></span><span></span></span>' +
+    (preview ? '<span class="prev">' + esc(preview.slice(0, 110)) + (preview.length > 110 ? "…" : "") + "</span>" : "") +
+    '<span class="foot"><span class="nm">Description de la maison</span>' +
+    '<span class="ct">' + (preview ? "à relire" : "vide") + "</span></span></button></div>");
 
-function flash(id, text) {
-  const el = document.querySelector(`[data-saving="${id}"]`);
-  if (!el) return;
-  el.textContent = text;
-  if (text) setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, 1800);
-}
-
-function wireCards() {
-  // Repli si l'aperçu ne s'affiche pas (HEIC par exemple) : l'original reste
-  // intact dans le stockage et ressortira tel quel dans l'export.
-  $$("img[data-fallback]").forEach((img) => {
-    img.addEventListener("error", () => {
-      const div = document.createElement("div");
-      div.className = "fallback";
-      div.textContent = `Aperçu impossible dans le navigateur${img.dataset.fallback ? " (" + img.dataset.fallback + ")" : ""}. L'original est conservé et ressortira dans l'export.`;
-      img.replaceWith(div);
-    }, { once: true });
+  rooms.forEach((r) => {
+    const cover = r.photos[0];
+    cards.push('<div class="cardwrap">' +
+      (edit ? '<button class="kill" data-kill-room="' + r.id + '" aria-label="Supprimer la pièce">×</button>' : "") +
+      '<button class="card" data-open="' + r.id + '">' +
+      '<span class="cover">' + (cover
+        ? '<img src="' + esc(photoUrl(cover.thumb_path)) + '" alt="" loading="lazy" decoding="async">'
+        : "") + "</span>" +
+      '<span class="plate"><span class="nm">' + esc(r.name) + "</span>" +
+      '<span class="ct">' + r.photos.length + " photo" + (r.photos.length > 1 ? "s" : "") + "</span>" +
+      "</span></button></div>");
   });
 
-  // Votes. Un second clic sur le même avis le retire.
-  $$(".vote:not([disabled])").forEach((b) => b.addEventListener("click", async () => {
-    const { id, family, vote } = b.dataset;
-    const row = rows.find((r) => r.id === id);
-    const current = family === "lovera" ? row.vote_lovera : row.vote_walder;
-    const note = (family === "lovera" ? row.note_lovera : row.note_walder) || null;
+  app.innerHTML =
+    '<div class="bar"><button class="wordmark" id="to-home">Confignon</button>' +
+    '<div class="toggle">' + pills + "</div>" +
+    '<button class="btn' + (edit ? " solid" : "") + '" id="toggle-edit">' +
+      (edit ? "Terminé" : "Modifier") + "</button></div>" +
+    (loading ? '<p class="msg">Chargement…</p>' : '<div class="grid">' + cards.join("") + "</div>") +
+    (edit ? '<p class="msg">Vous modifiez ' + esc(BOARDS[board]) + " — « Terminé » pour changer de board</p>" : "");
 
-    flash(id, "Enregistrement…");
-    const { error } = current === vote
-      ? await sb.from("confignon_verdicts").delete().eq("item_id", id).eq("family", family)
-      : await sb.from("confignon_verdicts").upsert({
-          item_id: id, family, vote, note,
-          voted_by: myName, updated_at: new Date().toISOString(),
-        }, { onConflict: "item_id,family" });
+  app.querySelector("#to-home").onclick = () => go(null);
+  app.querySelectorAll("[data-go]").forEach((el) =>
+    el.onclick = () => { if (!el.disabled) go(el.dataset.go); });
+  app.querySelector("#toggle-edit").onclick = () => { edit = !edit; render(); };
+  app.querySelectorAll("[data-open]").forEach((el) =>
+    el.onclick = () => go(board, el.dataset.open));
+  app.querySelectorAll("[data-kill-room]").forEach((el) =>
+    el.onclick = () => removeRoom(el.dataset.killRoom));
 
-    if (error) return flash(id, "Échec : " + error.message);
-    await loadBoard();
-  }));
+  const nw = app.querySelector("#new-room");
+  if (nw) nw.onclick = () => startNewRoom(nw);
+}
 
-  // Motifs, enregistrés à la sortie du champ.
-  $$("[data-note-id]").forEach((ta) => ta.addEventListener("blur", async () => {
-    const id = ta.dataset.noteId, family = ta.dataset.noteFamily;
-    const row = rows.find((r) => r.id === id);
-    const before = (family === "lovera" ? row.note_lovera : row.note_walder) || "";
-    const now = ta.value.trim();
-    if (now === before) return;
+function startNewRoom(card) {
+  card.innerHTML = '<span class="plus">+</span><input placeholder="Nom de la pièce" aria-label="Nom de la pièce">';
+  const input = card.querySelector("input");
+  input.focus();
+  let done = false;
+  const commit = async () => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (!name) return render();
+    const position = rooms.length ? Math.max(...rooms.map((r) => r.position || 0)) + 1 : 0;
+    const { data, error } = await sb.from("confignon_rooms")
+      .insert({ board, name, position }).select().single();
+    if (error) { render(); return oops(error); }
+    rooms.push({ ...data, photos: [] });
+    render();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); commit(); }
+    if (e.key === "Escape") { done = true; render(); }
+  };
+  input.onblur = commit;
+  card.onclick = null;
+}
 
-    const vote = family === "lovera" ? row.vote_lovera : row.vote_walder;
-    if (!vote) return flash(id, "Choisissez d'abord un avis.");
+/* La suppression est immédiate et sans fenêtre de confirmation : la ligne part
+   tout de suite, mais les fichiers restent le temps du délai de grâce, si bien
+   qu'« Annuler » remet tout en place — y compris après un changement d'écran. */
+async function removeRoom(id) {
+  const i = rooms.findIndex((r) => r.id === id);
+  if (i < 0) return;
+  const gone = rooms[i];
+  rooms.splice(i, 1);
+  if (roomId === id) { roomId = null; go(board); } else render();
 
-    flash(id, "Enregistrement…");
-    const { error } = await sb.from("confignon_verdicts").upsert({
-      item_id: id, family, vote, note: now || null,
-      voted_by: myName, updated_at: new Date().toISOString(),
-    }, { onConflict: "item_id,family" });
+  const { error } = await sb.from("confignon_rooms").delete().eq("id", id);
+  if (error) { rooms.splice(i, 0, gone); render(); return oops(error); }
 
-    flash(id, error ? "Échec : " + error.message : "Enregistré");
-    if (!error) {
-      if (family === "lovera") row.note_lovera = now; else row.note_walder = now;
+  let undone = false;
+  toast("« " + gone.name + " » supprimée", "Annuler", async () => {
+    undone = true;
+    const { error: e1 } = await sb.from("confignon_rooms").insert({
+      id: gone.id, board, name: gone.name,
+      description: gone.description || "", position: gone.position || 0,
+    });
+    if (e1) return oops(e1);
+    if (gone.photos.length) {
+      await sb.from("confignon_photos").insert(gone.photos.map((p) => ({
+        id: p.id, room_id: gone.id, thumb_path: p.thumb_path, large_path: p.large_path,
+        caption: p.caption || "", position: p.position || 0,
+      })));
     }
-  }));
-
-  // Titre modifiable d'un clic, sur ses propres photos.
-  $$("[data-title-id][contenteditable]").forEach((el) => {
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); el.blur(); }
-    });
-    el.addEventListener("blur", async () => {
-      const id = el.dataset.titleId;
-      const row = rows.find((r) => r.id === id);
-      const now = el.textContent.trim();
-      if (!now) { el.textContent = row.title; return; }
-      if (now === row.title) return;
-      flash(id, "Enregistrement…");
-      const { error } = await sb.from("confignon_items").update({ title: now }).eq("id", id);
-      if (error) { el.textContent = row.title; return flash(id, "Échec : " + error.message); }
-      row.title = now;
-      flash(id, "Enregistré");
-    });
+    rooms.splice(i, 0, gone);
+    render();
   });
 
-  // Suppression de ses propres photos.
-  $$("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
-    const id = b.dataset.delete;
-    const row = rows.find((r) => r.id === id);
-    if (!confirm(`Supprimer « ${row.title} » et sa photo ? C'est définitif.`)) return;
-    flash(id, "Suppression…");
-    const { error } = await sb.from("confignon_items").delete().eq("id", id);
-    if (error) return flash(id, "Échec : " + error.message);
-    await sb.storage.from(BUCKET).remove([row.storage_path]);
-    await loadBoard();
-  }));
+  setTimeout(() => {
+    if (undone || !gone.photos.length) return;
+    sb.storage.from(BUCKET).remove(
+      gone.photos.flatMap((p) => [p.thumb_path, p.large_path]));
+  }, GRACE_MS);
 }
 
-/* ------------------------------------------------------------------ ajout */
+/* -------------------------------------------------------------- une pièce */
 
-const addDialog = $("#add-dialog");
+function renderRoom() {
+  const r = room();
+  if (!r) return go(board);
 
-$("#btn-add").addEventListener("click", () => {
-  $("#add-category").innerHTML = Object.entries(CATEGORIES)
-    .map(([k, label]) => `<option value="${k}">${esc(label)}</option>`).join("");
-  show($("#add-msg"), "");
-  $("#add-progress").hidden = true;
-  $("#add-form").reset();
-  addDialog.showModal();
-});
+  const head =
+    '<div class="rhead"><button class="back" id="back" aria-label="Retour">←</button>' +
+    (edit
+      ? '<input class="field" id="room-name" value="' + esc(r.name) + '" style="max-width:280px" aria-label="Nom de la pièce">'
+      : '<span class="rtitle">' + esc(r.name) + "</span>") +
+    '<span class="mono">' + r.photos.length + " photo" + (r.photos.length > 1 ? "s" : "") + "</span>" +
+    '<span class="ml" style="display:flex;gap:8px;align-items:center">' +
+    (edit
+      ? '<button class="btn" id="add-photos">+ Ajouter des photos</button>' +
+        '<button class="btn solid" id="save-room">Sauver</button>'
+      : '<button class="btn" id="edit-room">Modifier</button>') +
+    "</span></div>";
 
-$("#add-cancel").addEventListener("click", () => addDialog.close());
+  let body;
+  if (edit) {
+    body =
+      '<textarea class="rdesc" id="room-desc" placeholder="Décrivez la pièce : ce que vous voulez, les détails qui comptent.">' +
+        esc(r.description || "") + "</textarea>" +
+      '<button class="addzone" id="add-photos-2"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
+      '<div class="editrows">' +
+      r.photos.map((p, i) =>
+        '<div class="erow"><div style="position:relative">' +
+        '<button class="kill" data-kill-photo="' + p.id + '" aria-label="Supprimer la photo">×</button>' +
+        '<div class="shot"><img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async"></div>' +
+        "</div><div class=\"side\"><span class=\"ix\">photo " + (i + 1) + " / " + r.photos.length + "</span>" +
+        '<input class="field" data-caption="' + p.id + '" value="' + esc(p.caption || "") +
+        '" placeholder="Pourquoi cette photo ?" aria-label="Légende de la photo"></div></div>').join("") +
+      "</div>" +
+      '<div class="foot"><span class="note">Les photos sont compressées sur votre appareil avant l\'envoi</span>' +
+      '<button class="btn danger" id="kill-this-room">Supprimer la pièce</button></div>';
+  } else {
+    body =
+      (r.description
+        ? '<p class="roomdesc">' + esc(r.description) + "</p>"
+        : '<p class="roomdesc none">Pas encore de description pour cette pièce.</p>') +
+      (r.photos.length
+        ? '<div class="mosaic">' + r.photos.map((p) =>
+            '<button class="tile" data-photo="' + p.id + '">' +
+            '<img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async">' +
+            "</button>").join("") + "</div>"
+        : '<p class="msg">Aucune photo. Cliquez sur « Modifier » pour en ajouter.</p>');
+  }
 
-$("#add-submit").addEventListener("click", async () => {
-  const form = $("#add-form");
-  const files = Array.from($("#add-files").files || []);
-  if (!files.length) return show($("#add-msg"), "Choisissez au moins une photo.", "err");
+  app.innerHTML = head + body;
 
-  const category = form.category.value;
-  const sourceUrl = form.source_url.value.trim() || null;
-  const prog = $("#add-progress");
-  prog.hidden = false; prog.max = files.length; prog.value = 0;
-  $("#add-submit").disabled = true;
+  app.querySelector("#back").onclick = () => go(board);
 
-  let ok = 0;
-  const failures = [];
+  const ed = app.querySelector("#edit-room");
+  if (ed) ed.onclick = () => { edit = true; render(); };
+
+  const sv = app.querySelector("#save-room");
+  if (sv) sv.onclick = () => saveRoom();
+
+  app.querySelectorAll("[data-caption]").forEach((el) => {
+    el.oninput = () => {
+      const p = r.photos.find((x) => x.id === el.dataset.caption);
+      if (p) p.caption = el.value;
+      queueCaption(el.dataset.caption, el.value);
+    };
+  });
+
+  app.querySelectorAll("[data-photo]").forEach((el) =>
+    el.onclick = () => lightbox(r.photos.find((p) => p.id === el.dataset.photo)));
+
+  app.querySelectorAll("[data-kill-photo]").forEach((el) =>
+    el.onclick = () => removePhoto(el.dataset.killPhoto));
+
+  const kr = app.querySelector("#kill-this-room");
+  if (kr) kr.onclick = () => removeRoom(r.id);
+
+  [app.querySelector("#add-photos"), app.querySelector("#add-photos-2")]
+    .forEach((el) => { if (el) el.onclick = () => picker.click(); });
+}
+
+async function saveRoom() {
+  const r = room();
+  if (!r) return;
+  const name = (app.querySelector("#room-name")?.value || "").trim();
+  const desc = (app.querySelector("#room-desc")?.value || "").trim();
+  if (!name) return oops("Une pièce a besoin d'un nom.");
+
+  const { error } = await sb.from("confignon_rooms")
+    .update({ name, description: desc, updated_at: new Date().toISOString() })
+    .eq("id", r.id);
+  if (error) return oops(error);
+
+  r.name = name;
+  r.description = desc;
+  edit = false;
+  render();
+}
+
+let captionTimers = {};
+function queueCaption(id, value) {
+  clearTimeout(captionTimers[id]);
+  captionTimers[id] = setTimeout(async () => {
+    const { error } = await sb.from("confignon_photos").update({ caption: value }).eq("id", id);
+    if (error) oops(error);
+  }, 700);
+}
+
+async function removePhoto(id) {
+  const r = room();
+  const i = r.photos.findIndex((p) => p.id === id);
+  if (i < 0) return;
+  const gone = r.photos[i];
+  r.photos.splice(i, 1);
+  render();
+
+  const { error } = await sb.from("confignon_photos").delete().eq("id", id);
+  if (error) { r.photos.splice(i, 0, gone); render(); return oops(error); }
+
+  let undone = false;
+  toast("Photo supprimée", "Annuler", async () => {
+    undone = true;
+    const { error: e1 } = await sb.from("confignon_photos").insert({
+      id: gone.id, room_id: r.id, thumb_path: gone.thumb_path, large_path: gone.large_path,
+      caption: gone.caption || "", position: gone.position || 0,
+    });
+    if (e1) return oops(e1);
+    r.photos.splice(i, 0, gone);
+    render();
+  });
+
+  setTimeout(() => {
+    if (undone) return;
+    sb.storage.from(BUCKET).remove([gone.thumb_path, gone.large_path]);
+  }, GRACE_MS);
+}
+
+/* ------------------------------------------------------- photos : l'envoi */
+
+/* Redimensionnement et réencodage sur l'appareil. Deux tailles seulement :
+   l'original n'est pas conservé, 1800 px suffit largement à montrer une
+   inspiration, et le gigaoctet gratuit tient alors près de deux mille photos. */
+async function shrink(file, maxSide, quality) {
+  let src = null;
+  try {
+    src = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch (e) {
+    src = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("format illisible"));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const side = Math.max(src.width, src.height);
+  const scale = Math.min(1, maxSide / side);
+  const w = Math.max(1, Math.round(src.width * scale));
+  const h = Math.max(1, Math.round(src.height * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d").drawImage(src, 0, 0, w, h);
+  if (src.close) src.close();
+
+  const blob = await new Promise((resolve) =>
+    canvas.toBlob(resolve, "image/webp", quality));
+  if (!blob) throw new Error("conversion impossible");
+  return { blob, w, h };
+}
+
+picker.onchange = async () => {
+  const r = room();
+  const files = Array.from(picker.files || []);
+  picker.value = "";
+  if (!r || !files.length) return;
+
+  const progress = (text) => {
+    const zone = app.querySelector("#add-photos-2");
+    if (!zone) return;
+    zone.classList.add("busy");
+    zone.innerHTML = '<span class="plus">↑</span><span>' + text + "</span>";
+    const btn = app.querySelector("#add-photos");
+    if (btn) btn.disabled = true;
+  };
+
+  let done = 0;
+  const failed = [];
 
   for (const file of files) {
+    progress("Envoi " + (done + 1) + " sur " + files.length + "…");
     try {
-      const path = `${myFamily}/${crypto.randomUUID()}.${extOf(file.name, file.type)}`;
+      const id = crypto.randomUUID();
+      const base = board + "/" + r.id + "/" + id;
+      const thumbPath = base + "-t.webp";
+      const largePath = base + "-l.webp";
 
-      const { error: upErr } = await sb.storage.from(BUCKET)
-        .upload(path, file, { contentType: file.type || "image/jpeg", upsert: false });
-      if (upErr) throw upErr;
+      const [thumb, large] = await Promise.all([
+        shrink(file, THUMB_SIDE, 0.72),
+        shrink(file, LARGE_SIDE, 0.82),
+      ]);
 
-      const title = (file.name || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Sans titre";
-      const { error: insErr } = await sb.from("confignon_items").insert({
-        created_by: myName,
-        proposed_by: myFamily,
-        title, category,
-        storage_path: path,
-        original_name: file.name,
-        mime_type: file.type || null,
-        size_bytes: file.size,
-        source_url: sourceUrl,
-      });
-      if (insErr) {
-        // Pas de fichier orphelin si la ligne n'a pas pu être écrite.
-        await sb.storage.from(BUCKET).remove([path]);
-        throw insErr;
-      }
-      ok++;
-    } catch (err) {
-      failures.push(`${file.name} : ${err.message || err}`);
+      const up = async (path, blob) => {
+        const { error } = await sb.storage.from(BUCKET)
+          .upload(path, blob, { contentType: "image/webp", cacheControl: "31536000", upsert: false });
+        if (error) throw error;
+      };
+      await up(thumbPath, thumb.blob);
+      await up(largePath, large.blob);
+
+      const position = r.photos.length
+        ? Math.max(...r.photos.map((p) => p.position || 0)) + 1 : 0;
+
+      const { data, error } = await sb.from("confignon_photos").insert({
+        id, room_id: r.id, thumb_path: thumbPath, large_path: largePath,
+        caption: "", position, width: large.w, height: large.h,
+      }).select().single();
+      if (error) throw error;
+
+      r.photos.push(data);
+      done++;
+      render();
+    } catch (e) {
+      failed.push(file.name + " — " + (e.message || "échec"));
     }
-    prog.value++;
   }
 
-  $("#add-submit").disabled = false;
-  if (failures.length) show($("#add-msg"), `${ok} envoyée(s). Échec — ${failures.join(" | ")}`, "err");
-  else addDialog.close();
-  await loadBoard();
-});
-
-/* ----------------------------------------------------------------- export */
-
-const exportDialog = $("#export-dialog");
-
-$("#btn-export").addEventListener("click", () => {
-  show($("#export-msg"), "");
-  $("#export-progress").hidden = true;
-  $("#export-start").disabled = false;
-  exportDialog.showModal();
-});
-
-$("#export-cancel").addEventListener("click", () => exportDialog.close());
-
-$("#export-start").addEventListener("click", async () => {
-  if (!rows.length) return show($("#export-msg"), "Il n'y a rien à exporter.", "err");
-
-  const prog = $("#export-progress");
-  prog.hidden = false; prog.max = rows.length; prog.value = 0;
-  $("#export-start").disabled = true;
-  show($("#export-msg"), "Téléchargement des originaux…");
-
-  const zip = new JSZip();
-  const failures = [];
-
-  // Récapitulatif lisible dans Excel : séparateur point-virgule et BOM UTF-8.
-  const csv = [[
-    "fichier", "titre", "categorie", "propose_par", "famille", "statut",
-    "vote_lovera", "par_lovera", "motif_lovera",
-    "vote_walder", "par_walder", "motif_walder",
-    "lien_source", "ajoute_le", "nom_origine", "taille_octets",
-  ]];
-
-  for (const row of rows) {
-    const folder = CATEGORIES[row.category] || row.category;
-    const filename = `${slug(folder)}/${slug(row.statut)}__${slug(row.title)}__${slug(row.created_by)}.${extOf(row.original_name, row.mime_type)}`;
-
-    try {
-      const res = await fetch(row.url);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      // Octets d'origine, sans retraitement ni redimensionnement.
-      zip.file(filename, await res.blob());
-    } catch (err) {
-      failures.push(`${row.title} : ${err.message || err}`);
-    }
-
-    csv.push([
-      filename, row.title, folder, row.created_by, FAMILIES[row.proposed_by], STATUSES[row.statut],
-      row.vote_lovera, row.par_lovera, row.note_lovera,
-      row.vote_walder, row.par_walder, row.note_walder,
-      row.source_url || "", row.created_at, row.original_name || "", row.size_bytes ?? "",
-    ]);
-    prog.value++;
+  render();
+  if (failed.length) {
+    oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
+  } else if (done) {
+    toast(done + " photo" + (done > 1 ? "s" : "") + " ajoutée" + (done > 1 ? "s" : ""));
   }
+};
 
-  const csvText = csv.map((line) =>
-    line.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
-  zip.file("recapitulatif.csv", "﻿" + csvText);
-  if (failures.length) zip.file("photos-manquantes.txt", failures.join("\n"));
+/* ----------------------------------------------------------- plein écran */
 
-  show($("#export-msg"), "Compression…");
-  // STORE : les photos sont déjà compressées, inutile de les recompresser.
-  const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+function lightbox(photo) {
+  if (!photo) return;
+  const box = document.createElement("div");
+  box.className = "lightbox";
+  box.innerHTML =
+    '<button class="x" aria-label="Fermer">×</button>' +
+    '<img src="' + esc(photoUrl(photo.large_path)) + '" alt="">' +
+    (photo.caption ? "<p>" + esc(photo.caption) + "</p>" : "");
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  box.onclick = (e) => { if (e.target === box || e.target.classList.contains("x")) close(); };
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(box);
+}
 
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `exterieur-confignon-${new Date().toISOString().slice(0, 10)}.zip`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+/* --------------------------------------------------- description du board */
 
-  show($("#export-msg"),
-    failures.length
-      ? `ZIP prêt, mais ${failures.length} photo(s) n'ont pas pu être récupérées (voir photos-manquantes.txt).`
-      : `ZIP prêt : ${rows.length} photo(s) et le récapitulatif.`,
-    failures.length ? "err" : "ok");
-  $("#export-start").disabled = false;
-});
+function renderDescription() {
+  const body = description ||
+    '<p class="vide">Rien pour l\'instant. Cliquez sur « Modifier » et décrivez la maison : ' +
+    "le nombre de pièces, ce que vous voulez dans chacune.</p>";
 
-/* ------------------------------------------------------------------- init */
+  app.innerHTML =
+    '<div class="rhead"><button class="back" id="back" aria-label="Retour">←</button>' +
+    '<span class="rtitle">Description de la maison</span>' +
+    '<span class="mono">' + esc(BOARDS[board].split(" · ")[0]) + "</span>" +
+    '<span class="ml" style="display:flex;gap:8px;align-items:center">' +
+    (edit
+      ? '<button class="btn quiet" id="cancel-desc">Annuler</button>' +
+        '<button class="btn solid" id="save-desc">Sauver</button>'
+      : '<button class="btn" id="edit-desc">Modifier</button>') +
+    "</span></div>" +
+    (edit
+      ? '<div class="toolbar">' +
+        '<button data-cmd="bold" title="Gras" style="font-weight:500">G</button>' +
+        '<button data-cmd="italic" title="Italique" style="font-family:var(--serif);font-style:italic">I</button>' +
+        '<button data-cmd="h" title="Titre" style="font-size:11px;font-family:var(--mono)">Titre</button>' +
+        '<button data-cmd="ul" title="Liste à puces">•</button>' +
+        '<button data-cmd="ol" title="Liste numérotée" style="font-size:11px;font-family:var(--mono)">1.</button>' +
+        "</div>"
+      : "") +
+    '<div class="editor" id="editor"' + (edit ? ' contenteditable="true"' : "") + ">" + body + "</div>";
 
-let remembered = null;
-try { remembered = localStorage.getItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+  app.querySelector("#back").onclick = () => go(board);
 
-if (remembered && PEOPLE[remembered]) enter(remembered);
-else openGate();
+  const ed = app.querySelector("#edit-desc");
+  if (ed) ed.onclick = () => {
+    edit = true;
+    render();
+    const box = app.querySelector("#editor");
+    if (!description) box.innerHTML = "<h3>Entrée</h3><ul><li></li></ul>";
+    box.focus();
+  };
+
+  const cancel = app.querySelector("#cancel-desc");
+  if (cancel) cancel.onclick = () => { edit = false; render(); };
+
+  const save = app.querySelector("#save-desc");
+  if (save) save.onclick = async () => {
+    const html = app.querySelector("#editor").innerHTML;
+    const { error } = await sb.from("confignon_descriptions")
+      .upsert({ board, html, updated_at: new Date().toISOString() }, { onConflict: "board" });
+    if (error) return oops(error);
+    description = html;
+    edit = false;
+    render();
+  };
+
+  app.querySelectorAll("[data-cmd]").forEach((el) => {
+    el.onmousedown = (e) => {
+      e.preventDefault();
+      const map = {
+        bold: ["bold", null], italic: ["italic", null], h: ["formatBlock", "h3"],
+        ul: ["insertUnorderedList", null], ol: ["insertOrderedList", null],
+      };
+      const [cmd, arg] = map[el.dataset.cmd];
+      document.execCommand(cmd, false, arg);
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- démarrage */
+
+window.addEventListener("hashchange", route);
+
+(async () => {
+  const { data } = await sb.auth.getSession();
+  entered = !!(data && data.session);
+  route();
+})();
