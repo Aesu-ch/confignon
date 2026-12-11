@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extérieur — Confignon</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏡</text></svg>">
+</head>
+<body>
+
+<!-- ============================ Écran de connexion -->
+<section id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <h1>Extérieur — Confignon</h1>
+    <p class="gate-sub">Les deux villas doivent s'accorder sur l'extérieur.<br>Chaque famille propose, chaque famille tranche.</p>
+
+    <div id="gate-auth">
+      <div class="tabs">
+        <button class="tab is-on" data-mode="signin">J'ai un compte</button>
+        <button class="tab" data-mode="signup">Premier accès</button>
+      </div>
+      <form id="auth-form" autocomplete="on">
+        <label>Email
+          <input type="email" name="email" required autocomplete="email" placeholder="prenom@exemple.ch">
+        </label>
+        <label>Mot de passe
+          <input type="password" name="password" required minlength="8" autocomplete="current-password" placeholder="8 caractères minimum">
+        </label>
+        <div class="signup-only" hidden>
+          <label>Votre prénom
+            <input type="text" name="display_name" autocomplete="given-name" placeholder="Naomi">
+          </label>
+          <label>Code famille
+            <input type="text" name="code" placeholder="LOVERA-XXXXXX" autocapitalize="characters" spellcheck="false">
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Entrer</button>
+      </form>
+    </div>
+
+    <!-- Rattachement à une famille, si le compte existe mais n'est pas rattaché -->
+    <div id="gate-claim" hidden>
+      <p class="gate-sub">Votre compte existe, il reste à le rattacher à une famille.</p>
+      <form id="claim-form">
+        <label>Votre prénom
+          <input type="text" name="display_name" placeholder="Naomi">
+        </label>
+        <label>Code famille
+          <input type="text" name="code" required placeholder="LOVERA-XXXXXX" autocapitalize="characters" spellcheck="false">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Rattacher</button>
+      </form>
+      <button class="btn-link" id="claim-signout">Se déconnecter</button>
+    </div>
+
+    <p id="gate-msg" class="msg" hidden></p>
+  </div>
+</section>
+
+<!-- ============================ Application -->
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="topbar-in">
+      <div class="brand">
+        <strong>Extérieur — Confignon</strong>
+        <span id="whoami" class="whoami"></span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn" id="btn-add">Ajouter des photos</button>
+        <button class="btn" id="btn-export">Exporter tout</button>
+        <button class="btn-link" id="btn-signout">Quitter</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="scoreboard" id="scoreboard"></section>
+
+  <nav class="filters">
+    <div class="filter-row" id="filter-cat"></div>
+    <div class="filter-row" id="filter-status"></div>
+  </nav>
+
+  <main id="board" class="board"></main>
+  <p id="empty" class="empty" hidden>Aucune photo pour ce filtre. Commencez par en ajouter une.</p>
+</div>
+
+<!-- ============================ Ajout de photos -->
+<dialog id="add-dialog">
+  <form id="add-form" method="dialog">
+    <h2>Ajouter des photos</h2>
+    <label>Catégorie
+      <select name="category" id="add-category" required></select>
+    </label>
+    <label>Lien source <span class="hint">facultatif — où la trouver, pour commander ensuite</span>
+      <input type="url" name="source_url" placeholder="https://...">
+    </label>
+    <label>Photos <span class="hint">plusieurs à la fois, 25 Mo maximum chacune</span>
+      <input type="file" name="files" id="add-files" accept="image/*" multiple required>
+    </label>
+    <p class="hint">Le titre reprend le nom du fichier. Vous pourrez le corriger ensuite d'un clic sur le titre.</p>
+    <progress id="add-progress" hidden></progress>
+    <p id="add-msg" class="msg" hidden></p>
+    <menu>
+      <button type="button" class="btn" id="add-cancel">Annuler</button>
+      <button type="button" class="btn btn-primary" id="add-submit">Envoyer</button>
+    </menu>
+  </form>
+</dialog>
+
+<!-- ============================ Export -->
+<dialog id="export-dialog">
+  <div>
+    <h2>Export complet</h2>
+    <p class="hint">Toutes les photos dans leur fichier d'origine, rangées par catégorie, plus un récapitulatif des votes au format CSV.</p>
+    <progress id="export-progress" hidden></progress>
+    <p id="export-msg" class="msg" hidden></p>
+    <menu>
+      <button type="button" class="btn" id="export-cancel">Fermer</button>
+      <button type="button" class="btn btn-primary" id="export-start">Préparer le ZIP</button>
+    </menu>
+  </div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
