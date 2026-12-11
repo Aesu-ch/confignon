@@ -274,7 +274,7 @@ function renderBoard() {
   /* La carte de création est toujours là, sans passer par « Modifier » :
      c'est le geste le plus fréquent, il ne mérite pas de préalable. */
   cards.push('<div class="cardwrap"><button class="card new" id="new-room">' +
-    '<span class="plus">+</span><span>Nouvelle pièce</span></button></div>');
+    '<span class="plus">+</span><span>Ajouter une pièce</span></button></div>');
 
   rooms.forEach((r) => {
     const cover = r.photos[0];
@@ -662,8 +662,8 @@ function openNewRoom() {
   const box = document.createElement("div");
   box.className = "modal";
   box.innerHTML =
-    '<div class="modal-card" role="dialog" aria-label="Nouvelle pièce">' +
-      '<div class="mono">Nouvelle pièce</div>' +
+    '<div class="modal-card" role="dialog" aria-label="Ajouter une pièce">' +
+      '<div class="mono">Ajouter une pièce</div>' +
       '<input class="field" id="nr-name" placeholder="Salle de bain, entrée, dressing…" aria-label="Nom de la pièce">' +
       '<button class="addzone" id="nr-add"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
       '<div class="thumbs" id="nr-thumbs"></div>' +
