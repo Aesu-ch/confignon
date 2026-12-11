@@ -659,6 +659,12 @@ function renderDescription() {
 
 window.addEventListener("hashchange", route);
 
+/* Si la session expire ou si quelqu'un se déconnecte ailleurs, on retombe
+   proprement sur la porte d'entrée plutôt que sur une page vide. */
+sb.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT" && entered) { entered = false; renderGate(); }
+});
+
 (async () => {
   const { data } = await sb.auth.getSession();
   entered = !!(data && data.session);
