@@ -1,13 +1,28 @@
 /* Extérieur — Confignon
    Mood board de validation à deux familles : chacune propose, chacune tranche.
-   Données et photos dans Supabase ; cette page est purement statique. */
+
+   Pas de comptes, pas de mots de passe : quatre prénoms connus d'avance.
+   Le prénom sert à savoir QUI agit et de quel côté il vote. Il ne protège
+   rien : qui a l'adresse de la page a accès au mood board. C'est un choix
+   assumé, les photos d'inspiration de façade n'étant pas des données
+   sensibles. */
 
 const SUPABASE_URL = "https://gfpffprwjxkkfxxelgiw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_B1S4ltR6agTUBMi9cn2jqg_d5ZamIV3";
 const BUCKET       = "confignon-photos";
-const SIGNED_TTL   = 3600; // 1 h
 
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+/* Les quatre personnes et leur villa. Pour en ajouter ou en retirer une,
+   il n'y a que cette liste à modifier. */
+const PEOPLE = {
+  Naomi:    "lovera",
+  Antoine:  "lovera",
+  Eleonore: "walder",
+  Basile:   "walder",
+};
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
 
 const CATEGORIES = {
   fenetres:    "Fenêtres & menuiseries",
@@ -25,11 +40,11 @@ const CATEGORIES = {
 const FAMILIES = { lovera: "Lovera", walder: "Walder" };
 const STATUSES = { valide: "Validé", a_discuter: "À discuter", en_attente: "En attente", ecarte: "Écarté" };
 const VOTES    = { oui: "Oui", peutetre: "?", non: "Non" };
+const STORAGE_KEY = "confignon.prenom";
 
-let me       = null;   // { id, email }
-let myFamily = null;   // 'lovera' | 'walder'
-let rows     = [];     // lignes de confignon_board, enrichies d'une url signée
-let names    = {};     // user_id -> prénom
+let myName   = null;   // "Naomi"
+let myFamily = null;   // "lovera"
+let rows     = [];
 let filterCat = "all";
 let filterStatus = "all";
 
@@ -49,13 +64,24 @@ function show(el, msg, kind) {
   el.hidden = !msg;
 }
 
+/** Sans accents ni casse, pour comparer « eleonore » et « Éléonore ». */
+function fold(s) {
+  return String(s || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+}
+
+/** Retrouve le prénom officiel à partir de ce qui a été tapé. */
+function matchPerson(input) {
+  const f = fold(input);
+  return Object.keys(PEOPLE).find((name) => fold(name) === f) || null;
+}
+
 function extOf(name, mime) {
   const m = /\.([a-z0-9]{2,5})$/i.exec(name || "");
   if (m) return m[1].toLowerCase();
   return (mime || "").split("/")[1] || "jpg";
 }
 
-/** Nom de fichier sûr pour l'export : pas d'accents, pas de séparateurs. */
 function slug(s) {
   return String(s || "sans-titre")
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -64,119 +90,46 @@ function slug(s) {
     .slice(0, 60) || "sans-titre";
 }
 
-/* -------------------------------------------------------------- connexion */
+/** Le bucket est public : l'URL d'une photo se construit sans signature. */
+function photoUrl(path) {
+  return `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
+}
 
-function openGate() {
+/* ----------------------------------------------------------- qui êtes-vous */
+
+function openGate(msg, kind) {
   $("#app").hidden = true;
   $("#gate").hidden = false;
+  $("#who-list").innerHTML = Object.keys(PEOPLE)
+    .map((n) => `<option value="${esc(n)}">`).join("");
+  if (msg) show($("#gate-msg"), msg, kind); else show($("#gate-msg"), "");
 }
 
-async function refreshIdentity() {
-  const { data: { session } } = await sb.auth.getSession();
-  if (!session) { me = null; myFamily = null; return; }
-  me = { id: session.user.id, email: session.user.email };
-  const { data, error } = await sb.rpc("confignon_my_family");
-  myFamily = error ? null : data;
-}
-
-async function route() {
-  await refreshIdentity();
-  if (!me) {
-    openGate();
-    $("#gate-auth").hidden = false;
-    $("#gate-claim").hidden = true;
-    return;
-  }
-  if (!myFamily) {
-    openGate();
-    $("#gate-auth").hidden = true;
-    $("#gate-claim").hidden = false;
-    return;
-  }
+function enter(name) {
+  myName = name;
+  myFamily = PEOPLE[name];
+  try { localStorage.setItem(STORAGE_KEY, name); } catch (e) { /* navigation privée */ }
   $("#gate").hidden = true;
   $("#app").hidden = false;
-  $("#whoami").textContent = `famille ${FAMILIES[myFamily]} · ${me.email}`;
-  await loadBoard();
+  $("#whoami").textContent = `${myName} · famille ${FAMILIES[myFamily]}`;
+  loadBoard();
 }
 
-/* Onglets connexion / premier accès */
-$$(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    $$(".tab").forEach((t) => t.classList.toggle("is-on", t === tab));
-    const signup = tab.dataset.mode === "signup";
-    $(".signup-only").hidden = !signup;
-    $("#auth-form").code.required = signup;
-    $("#auth-submit").textContent = signup ? "Créer mon accès" : "Entrer";
-    $("#auth-form").password.autocomplete = signup ? "new-password" : "current-password";
-    show($("#gate-msg"), "");
-  });
-});
-
-$("#auth-form").addEventListener("submit", async (e) => {
+$("#who-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const f = e.target;
-  const mode = $(".tab.is-on").dataset.mode;
-  const email = f.email.value.trim();
-  const password = f.password.value;
-  const btn = $("#auth-submit");
-  btn.disabled = true;
-  show($("#gate-msg"), "Un instant…");
-
-  try {
-    if (mode === "signup") {
-      const code = f.code.value.trim();
-      const displayName = f.display_name.value.trim();
-      if (!code) throw new Error("Le code famille est nécessaire pour un premier accès.");
-
-      const { data, error } = await sb.auth.signUp({ email, password });
-      if (error) throw error;
-
-      if (!data.session) {
-        // La confirmation par email est active sur le projet.
-        show($("#gate-msg"),
-          "Compte créé. Confirmez l'email reçu, puis revenez vous connecter avec « J'ai un compte ».", "ok");
-        return;
-      }
-      const { error: claimErr } = await sb.rpc("confignon_claim_family",
-        { p_code: code, p_display_name: displayName });
-      if (claimErr) throw claimErr;
-    } else {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-    }
-    show($("#gate-msg"), "");
-    await route();
-  } catch (err) {
-    show($("#gate-msg"), err.message || String(err), "err");
-  } finally {
-    btn.disabled = false;
+  const name = matchPerson($("#who-input").value);
+  if (!name) {
+    return show($("#gate-msg"),
+      "Ce prénom n'est pas dans la liste. Attendu : " + Object.keys(PEOPLE).join(", ") + ".", "err");
   }
+  enter(name);
 });
 
-$("#claim-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  try {
-    const { error } = await sb.rpc("confignon_claim_family", {
-      p_code: f.code.value.trim(),
-      p_display_name: f.display_name.value.trim(),
-    });
-    if (error) throw error;
-    show($("#gate-msg"), "");
-    await route();
-  } catch (err) {
-    show($("#gate-msg"), err.message || String(err), "err");
-  }
-});
-
-$("#claim-signout").addEventListener("click", async () => {
-  await sb.auth.signOut();
-  location.reload();
-});
-
-$("#btn-signout").addEventListener("click", async () => {
-  await sb.auth.signOut();
-  location.reload();
+$("#btn-signout").addEventListener("click", () => {
+  try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+  myName = null; myFamily = null;
+  $("#who-input").value = "";
+  openGate();
 });
 
 /* ------------------------------------------------------------- chargement */
@@ -192,21 +145,8 @@ async function loadBoard() {
       `<p class="msg err">Lecture impossible : ${esc(error.message)}</p>`;
     return;
   }
-  rows = data || [];
 
-  // Une seule requête pour toutes les URL signées.
-  if (rows.length) {
-    const paths = rows.map((r) => r.storage_path);
-    const { data: signed } = await sb.storage.from(BUCKET).createSignedUrls(paths, SIGNED_TTL);
-    const byPath = {};
-    (signed || []).forEach((s) => { if (s.signedUrl) byPath[s.path] = s.signedUrl; });
-    rows.forEach((r) => { r.url = byPath[r.storage_path] || null; });
-  }
-
-  const { data: members } = await sb.from("confignon_members").select("user_id, display_name");
-  names = {};
-  (members || []).forEach((m) => { names[m.user_id] = m.display_name || ""; });
-
+  rows = (data || []).map((r) => ({ ...r, url: photoUrl(r.storage_path) }));
   renderScore();
   renderFilters();
   renderBoard();
@@ -232,17 +172,19 @@ function renderFilters() {
   const used = {};
   rows.forEach((r) => { used[r.category] = (used[r.category] || 0) + 1; });
 
-  const catChips = [`<button class="chip ${filterCat === "all" ? "is-on" : ""}" data-cat="all">Toutes (${rows.length})</button>`]
-    .concat(Object.entries(CATEGORIES)
-      .filter(([k]) => used[k])
-      .map(([k, label]) =>
-        `<button class="chip ${filterCat === k ? "is-on" : ""}" data-cat="${k}">${esc(label)} (${used[k]})</button>`));
-  $("#filter-cat").innerHTML = catChips.join("");
+  $("#filter-cat").innerHTML = [
+    `<button class="chip ${filterCat === "all" ? "is-on" : ""}" data-cat="all">Toutes (${rows.length})</button>`
+  ].concat(Object.entries(CATEGORIES)
+    .filter(([k]) => used[k])
+    .map(([k, label]) =>
+      `<button class="chip ${filterCat === k ? "is-on" : ""}" data-cat="${k}">${esc(label)} (${used[k]})</button>`)
+  ).join("");
 
-  const statChips = [`<button class="chip ${filterStatus === "all" ? "is-on" : ""}" data-status="all">Tous les statuts</button>`]
-    .concat(Object.entries(STATUSES).map(([k, label]) =>
-      `<button class="chip ${filterStatus === k ? "is-on" : ""}" data-status="${k}">${esc(label)}</button>`));
-  $("#filter-status").innerHTML = statChips.join("");
+  $("#filter-status").innerHTML = [
+    `<button class="chip ${filterStatus === "all" ? "is-on" : ""}" data-status="all">Tous les statuts</button>`
+  ].concat(Object.entries(STATUSES).map(([k, label]) =>
+    `<button class="chip ${filterStatus === k ? "is-on" : ""}" data-status="${k}">${esc(label)}</button>`)
+  ).join("");
 
   $$("#filter-cat .chip").forEach((c) => c.addEventListener("click", () => {
     filterCat = c.dataset.cat; renderFilters(); renderBoard();
@@ -258,26 +200,21 @@ function visibleRows() {
     (filterStatus === "all" || r.statut === filterStatus));
 }
 
-function voteButtons(row, family) {
-  const current = family === "lovera" ? row.vote_lovera : row.vote_walder;
-  const mine = family === myFamily;
-  return Object.entries(VOTES).map(([v, label]) => {
-    const on = current === v ? `on-${v}` : "";
-    return `<button class="vote ${on}" data-id="${row.id}" data-family="${family}" data-vote="${v}"
-             ${mine ? "" : "disabled"} title="${mine ? "" : "Seule la famille " + FAMILIES[family] + " peut voter ici"}"
-            >${label}</button>`;
-  }).join("");
-}
-
 function verdictBlock(row, family) {
   const vote = family === "lovera" ? row.vote_lovera : row.vote_walder;
   const note = family === "lovera" ? row.note_lovera : row.note_walder;
+  const par  = family === "lovera" ? row.par_lovera  : row.par_walder;
   const mine = family === myFamily;
+
+  const buttons = Object.entries(VOTES).map(([v, label]) =>
+    `<button class="vote ${vote === v ? "on-" + v : ""}" data-id="${row.id}"
+             data-family="${family}" data-vote="${v}" ${mine ? "" : "disabled"}
+             title="${mine ? "Cliquez à nouveau pour retirer votre avis" : "Réservé à la famille " + FAMILIES[family]}"
+            >${label}</button>`).join("");
 
   let noteHtml = "";
   if (mine) {
-    noteHtml = `<div class="note">
-      <textarea data-note-id="${row.id}" data-note-family="${family}"
+    noteHtml = `<div class="note"><textarea data-note-id="${row.id}" data-note-family="${family}"
         placeholder="${vote === "non" ? "Pourquoi ? (nécessaire pour un refus)" : "Remarque, précision…"}"
         >${esc(note)}</textarea></div>`;
     if (vote === "non" && !note) {
@@ -289,8 +226,8 @@ function verdictBlock(row, family) {
 
   return `<div class="verdict">
     <div class="verdict-head">
-      <span class="verdict-fam ${mine ? "mine" : ""}">${esc(FAMILIES[family])}${mine ? " (vous)" : ""}</span>
-      <span class="votes">${voteButtons(row, family)}</span>
+      <span class="verdict-fam ${mine ? "mine" : ""}">${esc(FAMILIES[family])}${mine ? " (vous)" : ""}${par && !mine ? " · " + esc(par) : ""}</span>
+      <span class="votes">${buttons}</span>
     </div>
     ${noteHtml}
   </div>`;
@@ -301,16 +238,11 @@ function renderBoard() {
   $("#empty").hidden = list.length > 0;
 
   $("#board").innerHTML = list.map((row) => {
-    const own = row.created_by === me.id;
-    const who = names[row.created_by] || FAMILIES[row.proposed_by];
-    const figure = row.url
-      ? `<img src="${esc(row.url)}" alt="${esc(row.title)}" loading="lazy"
-             data-fallback="${esc(row.original_name || "")}">`
-      : `<div class="fallback">Photo inaccessible</div>`;
-
-    return `<article class="card statut-${row.statut}" data-card="${row.id}">
+    const own = row.created_by === myName;
+    return `<article class="card statut-${row.statut}">
       <figure class="card-figure">
-        ${figure}
+        <img src="${esc(row.url)}" alt="${esc(row.title)}" loading="lazy"
+             data-fallback="${esc(row.original_name || "")}">
         <span class="badge ${row.statut}">${esc(STATUSES[row.statut])}</span>
       </figure>
       <div class="card-body">
@@ -319,7 +251,7 @@ function renderBoard() {
         <p class="card-meta">
           <span>${esc(CATEGORIES[row.category] || row.category)}</span>
           <span>·</span>
-          <span>proposé par ${esc(who)}</span>
+          <span>proposé par ${esc(row.created_by)} (${esc(FAMILIES[row.proposed_by])})</span>
           ${row.source_url ? `<span>·</span><a href="${esc(row.source_url)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}
         </p>
         ${verdictBlock(row, "lovera")}
@@ -345,8 +277,8 @@ function flash(id, text) {
 }
 
 function wireCards() {
-  // Repli si l'aperçu ne s'affiche pas (HEIC par exemple) : l'original
-  // reste intact dans le stockage et ressortira dans l'export.
+  // Repli si l'aperçu ne s'affiche pas (HEIC par exemple) : l'original reste
+  // intact dans le stockage et ressortira tel quel dans l'export.
   $$("img[data-fallback]").forEach((img) => {
     img.addEventListener("error", () => {
       const div = document.createElement("div");
@@ -356,7 +288,7 @@ function wireCards() {
     }, { once: true });
   });
 
-  // Votes
+  // Votes. Un second clic sur le même avis le retire.
   $$(".vote:not([disabled])").forEach((b) => b.addEventListener("click", async () => {
     const { id, family, vote } = b.dataset;
     const row = rows.find((r) => r.id === id);
@@ -364,45 +296,41 @@ function wireCards() {
     const note = (family === "lovera" ? row.note_lovera : row.note_walder) || null;
 
     flash(id, "Enregistrement…");
-    if (current === vote) {
-      // Deuxième clic sur le même vote : on retire son avis.
-      const { error } = await sb.from("confignon_verdicts").delete()
-        .eq("item_id", id).eq("family", family);
-      if (error) return flash(id, "Échec : " + error.message);
-    } else {
-      const { error } = await sb.from("confignon_verdicts").upsert({
-        item_id: id, family, vote, note, voted_by: me.id, updated_at: new Date().toISOString(),
-      }, { onConflict: "item_id,family" });
-      if (error) return flash(id, "Échec : " + error.message);
-    }
+    const { error } = current === vote
+      ? await sb.from("confignon_verdicts").delete().eq("item_id", id).eq("family", family)
+      : await sb.from("confignon_verdicts").upsert({
+          item_id: id, family, vote, note,
+          voted_by: myName, updated_at: new Date().toISOString(),
+        }, { onConflict: "item_id,family" });
+
+    if (error) return flash(id, "Échec : " + error.message);
     await loadBoard();
   }));
 
-  // Notes, enregistrées à la sortie du champ
-  $$("[data-note-id]").forEach((ta) => {
-    ta.addEventListener("blur", async () => {
-      const id = ta.dataset.noteId, family = ta.dataset.noteFamily;
-      const row = rows.find((r) => r.id === id);
-      const before = (family === "lovera" ? row.note_lovera : row.note_walder) || "";
-      const now = ta.value.trim();
-      if (now === before) return;
+  // Motifs, enregistrés à la sortie du champ.
+  $$("[data-note-id]").forEach((ta) => ta.addEventListener("blur", async () => {
+    const id = ta.dataset.noteId, family = ta.dataset.noteFamily;
+    const row = rows.find((r) => r.id === id);
+    const before = (family === "lovera" ? row.note_lovera : row.note_walder) || "";
+    const now = ta.value.trim();
+    if (now === before) return;
 
-      const vote = family === "lovera" ? row.vote_lovera : row.vote_walder;
-      if (!vote) return flash(id, "Choisissez d'abord un avis.");
+    const vote = family === "lovera" ? row.vote_lovera : row.vote_walder;
+    if (!vote) return flash(id, "Choisissez d'abord un avis.");
 
-      flash(id, "Enregistrement…");
-      const { error } = await sb.from("confignon_verdicts").upsert({
-        item_id: id, family, vote, note: now || null,
-        voted_by: me.id, updated_at: new Date().toISOString(),
-      }, { onConflict: "item_id,family" });
-      flash(id, error ? "Échec : " + error.message : "Enregistré");
-      if (!error) {
-        if (family === "lovera") row.note_lovera = now; else row.note_walder = now;
-      }
-    });
-  });
+    flash(id, "Enregistrement…");
+    const { error } = await sb.from("confignon_verdicts").upsert({
+      item_id: id, family, vote, note: now || null,
+      voted_by: myName, updated_at: new Date().toISOString(),
+    }, { onConflict: "item_id,family" });
 
-  // Titre modifiable d'un clic, pour ses propres photos
+    flash(id, error ? "Échec : " + error.message : "Enregistré");
+    if (!error) {
+      if (family === "lovera") row.note_lovera = now; else row.note_walder = now;
+    }
+  }));
+
+  // Titre modifiable d'un clic, sur ses propres photos.
   $$("[data-title-id][contenteditable]").forEach((el) => {
     el.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); el.blur(); }
@@ -421,7 +349,7 @@ function wireCards() {
     });
   });
 
-  // Suppression
+  // Suppression de ses propres photos.
   $$("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
     const id = b.dataset.delete;
     const row = rows.find((r) => r.id === id);
@@ -465,8 +393,7 @@ $("#add-submit").addEventListener("click", async () => {
 
   for (const file of files) {
     try {
-      const ext = extOf(file.name, file.type);
-      const path = `${myFamily}/${crypto.randomUUID()}.${ext}`;
+      const path = `${myFamily}/${crypto.randomUUID()}.${extOf(file.name, file.type)}`;
 
       const { error: upErr } = await sb.storage.from(BUCKET)
         .upload(path, file, { contentType: file.type || "image/jpeg", upsert: false });
@@ -474,9 +401,9 @@ $("#add-submit").addEventListener("click", async () => {
 
       const title = (file.name || "").replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || "Sans titre";
       const { error: insErr } = await sb.from("confignon_items").insert({
+        created_by: myName,
         proposed_by: myFamily,
-        title,
-        category,
+        title, category,
         storage_path: path,
         original_name: file.name,
         mime_type: file.type || null,
@@ -496,23 +423,22 @@ $("#add-submit").addEventListener("click", async () => {
   }
 
   $("#add-submit").disabled = false;
-  if (failures.length) {
-    show($("#add-msg"), `${ok} envoyée(s). Échec — ${failures.join(" | ")}`, "err");
-  } else {
-    addDialog.close();
-  }
+  if (failures.length) show($("#add-msg"), `${ok} envoyée(s). Échec — ${failures.join(" | ")}`, "err");
+  else addDialog.close();
   await loadBoard();
 });
 
 /* ----------------------------------------------------------------- export */
 
 const exportDialog = $("#export-dialog");
+
 $("#btn-export").addEventListener("click", () => {
   show($("#export-msg"), "");
   $("#export-progress").hidden = true;
   $("#export-start").disabled = false;
   exportDialog.showModal();
 });
+
 $("#export-cancel").addEventListener("click", () => exportDialog.close());
 
 $("#export-start").addEventListener("click", async () => {
@@ -526,54 +452,48 @@ $("#export-start").addEventListener("click", async () => {
   const zip = new JSZip();
   const failures = [];
 
-  // Récapitulatif lisible dans Excel : BOM UTF-8 et séparateur point-virgule.
+  // Récapitulatif lisible dans Excel : séparateur point-virgule et BOM UTF-8.
   const csv = [[
-    "fichier", "titre", "categorie", "propose_par", "statut",
-    "vote_lovera", "motif_lovera", "vote_walder", "motif_walder",
+    "fichier", "titre", "categorie", "propose_par", "famille", "statut",
+    "vote_lovera", "par_lovera", "motif_lovera",
+    "vote_walder", "par_walder", "motif_walder",
     "lien_source", "ajoute_le", "nom_origine", "taille_octets",
   ]];
 
   for (const row of rows) {
-    const ext = extOf(row.original_name, row.mime_type);
     const folder = CATEGORIES[row.category] || row.category;
-    const filename = `${slug(folder)}/${slug(row.statut)}__${slug(row.title)}__${slug(FAMILIES[row.proposed_by])}.${ext}`;
+    const filename = `${slug(folder)}/${slug(row.statut)}__${slug(row.title)}__${slug(row.created_by)}.${extOf(row.original_name, row.mime_type)}`;
 
     try {
-      // URL signée fraîche : l'export peut durer plus longtemps que le cache.
-      const { data: signed, error: sErr } = await sb.storage.from(BUCKET)
-        .createSignedUrl(row.storage_path, SIGNED_TTL);
-      if (sErr) throw sErr;
-      const res = await fetch(signed.signedUrl);
+      const res = await fetch(row.url);
       if (!res.ok) throw new Error("HTTP " + res.status);
-      // Octets d'origine, sans retraitement.
+      // Octets d'origine, sans retraitement ni redimensionnement.
       zip.file(filename, await res.blob());
     } catch (err) {
       failures.push(`${row.title} : ${err.message || err}`);
     }
 
     csv.push([
-      filename, row.title, folder, FAMILIES[row.proposed_by], STATUSES[row.statut],
-      row.vote_lovera, row.note_lovera, row.vote_walder, row.note_walder,
+      filename, row.title, folder, row.created_by, FAMILIES[row.proposed_by], STATUSES[row.statut],
+      row.vote_lovera, row.par_lovera, row.note_lovera,
+      row.vote_walder, row.par_walder, row.note_walder,
       row.source_url || "", row.created_at, row.original_name || "", row.size_bytes ?? "",
     ]);
     prog.value++;
   }
 
   const csvText = csv.map((line) =>
-    line.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(";")
-  ).join("\r\n");
+    line.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
   zip.file("recapitulatif.csv", "﻿" + csvText);
-
   if (failures.length) zip.file("photos-manquantes.txt", failures.join("\n"));
 
   show($("#export-msg"), "Compression…");
   // STORE : les photos sont déjà compressées, inutile de les recompresser.
   const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
 
-  const stamp = new Date().toISOString().slice(0, 10);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `exterieur-confignon-${stamp}.zip`;
+  a.download = `exterieur-confignon-${new Date().toISOString().slice(0, 10)}.zip`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 
@@ -587,11 +507,8 @@ $("#export-start").addEventListener("click", async () => {
 
 /* ------------------------------------------------------------------- init */
 
-sb.auth.onAuthStateChange((event) => {
-  if (event === "SIGNED_OUT") openGate();
-});
+let remembered = null;
+try { remembered = localStorage.getItem(STORAGE_KEY); } catch (e) { /* ignore */ }
 
-route().catch((err) => {
-  openGate();
-  show($("#gate-msg"), "Démarrage impossible : " + (err.message || err), "err");
-});
+if (remembered && PEOPLE[remembered]) enter(remembered);
+else openGate();

@@ -10,51 +10,19 @@
 </head>
 <body>
 
-<!-- ============================ Écran de connexion -->
+<!-- ============================ Qui êtes-vous ? -->
 <section id="gate" class="gate" hidden>
   <div class="gate-card">
     <h1>Extérieur — Confignon</h1>
     <p class="gate-sub">Les deux villas doivent s'accorder sur l'extérieur.<br>Chaque famille propose, chaque famille tranche.</p>
-
-    <div id="gate-auth">
-      <div class="tabs">
-        <button class="tab is-on" data-mode="signin">J'ai un compte</button>
-        <button class="tab" data-mode="signup">Premier accès</button>
-      </div>
-      <form id="auth-form" autocomplete="on">
-        <label>Email
-          <input type="email" name="email" required autocomplete="email" placeholder="prenom@exemple.ch">
-        </label>
-        <label>Mot de passe
-          <input type="password" name="password" required minlength="8" autocomplete="current-password" placeholder="8 caractères minimum">
-        </label>
-        <div class="signup-only" hidden>
-          <label>Votre prénom
-            <input type="text" name="display_name" autocomplete="given-name" placeholder="Naomi">
-          </label>
-          <label>Code famille
-            <input type="text" name="code" placeholder="LOVERA-XXXXXX" autocapitalize="characters" spellcheck="false">
-          </label>
-        </div>
-        <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Entrer</button>
-      </form>
-    </div>
-
-    <!-- Rattachement à une famille, si le compte existe mais n'est pas rattaché -->
-    <div id="gate-claim" hidden>
-      <p class="gate-sub">Votre compte existe, il reste à le rattacher à une famille.</p>
-      <form id="claim-form">
-        <label>Votre prénom
-          <input type="text" name="display_name" placeholder="Naomi">
-        </label>
-        <label>Code famille
-          <input type="text" name="code" required placeholder="LOVERA-XXXXXX" autocapitalize="characters" spellcheck="false">
-        </label>
-        <button type="submit" class="btn btn-primary btn-block">Rattacher</button>
-      </form>
-      <button class="btn-link" id="claim-signout">Se déconnecter</button>
-    </div>
-
+    <form id="who-form" autocomplete="off">
+      <label>Votre prénom
+        <input type="text" name="prenom" id="who-input" required autocomplete="off"
+               spellcheck="false" placeholder="Naomi" list="who-list">
+      </label>
+      <datalist id="who-list"></datalist>
+      <button type="submit" class="btn btn-primary btn-block">Entrer</button>
+    </form>
     <p id="gate-msg" class="msg" hidden></p>
   </div>
 </section>
