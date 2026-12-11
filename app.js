@@ -269,12 +269,13 @@ function renderHome() {
 /* ------------------------------------------------------------- un board */
 
 function renderBoard() {
-  const cards = [descCard()];
-
-  /* La carte de création est toujours là, sans passer par « Modifier » :
-     c'est le geste le plus fréquent, il ne mérite pas de préalable. */
-  cards.push('<div class="cardwrap"><button class="card new" id="new-room">' +
-    '<span class="plus">+</span><span>Ajouter une pièce</span></button></div>');
+  /* La carte de création ouvre la grille, sans passer par aucun mode : c'est
+     le geste le plus fréquent, il mérite la première place. */
+  const cards = [
+    '<div class="cardwrap"><button class="card new" id="new-room">' +
+      '<span class="plus">+</span><span>Ajouter une pièce</span></button></div>',
+    descCard(),
+  ];
 
   rooms.forEach((r) => {
     const cover = r.photos[0];
