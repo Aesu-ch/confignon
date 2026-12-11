@@ -25,11 +25,11 @@ Page statique servie par GitHub Pages, sans build ni dépendance à installer.
 Trois fichiers : `index.html`, `styles.css`, `app.js`. Les bibliothèques
 (supabase-js, JSZip) viennent d'un CDN.
 
-Les données et les photos sont dans Supabase (projet *Baby Miam*, schéma `public`,
-objets préfixés `confignon_`, bucket privé `confignon-photos`). Le projet est
-partagé avec babymiam.ch mais totalement cloisonné : tables séparées, bucket
-séparé, et les comptes famille n'ont aucun accès aux données de Baby Miam
-(celles-ci exigent `is_admin()`).
+Les données et les photos sont dans Supabase : schéma `public`, objets préfixés
+`confignon_`, bucket privé `confignon-photos`. Le projet Supabase est partagé
+avec un autre site, mais le mood board en est totalement cloisonné — tables
+dédiées, bucket dédié, et les comptes famille n'ont aucun droit en dehors des
+objets `confignon_`.
 
 La clé Supabase présente dans `app.js` est la clé **publiable** : elle est faite
 pour vivre dans la page. Toute la sécurité repose sur les règles RLS côté base :
