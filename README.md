@@ -4,11 +4,14 @@ Mood board des deux villas jumelles de Confignon. Trois espaces : **Lovera ·
 intérieur**, **Walder · intérieur**, et **Extérieur · partagé** — les intérieurs
 appartiennent à chaque famille, l'extérieur doit s'accorder entre les deux.
 
-Chaque espace contient des **pièces** — salle de bain, entrée, dressing, couloir,
-porte d'entrée, n'importe quelle partie de la maison. Chaque pièce a sa
-description et autant de photos qu'on veut, chacune avec sa légende. Une carte
-spéciale en tête de grille porte la **description de la maison** en texte
-enrichi.
+Les deux intérieurs sont organisés en **pièces** — salle de bain, entrée,
+dressing, couloir, n'importe quelle partie de la maison. Chaque pièce a sa
+description et autant de photos qu'on veut, chacune avec sa légende.
+
+L'**extérieur n'a pas de pièces** : façade, fenêtres et toiture se regardent
+ensemble, c'est une galerie unique où l'on dépose directement des photos.
+
+Chaque espace porte en tête une carte **description** en texte enrichi.
 
 ## Comment ça s'utilise
 
@@ -18,15 +21,18 @@ enrichi.
 3. On clique une pièce pour la regarder : sa description, puis une mosaïque de
    photos. Un appui sur une photo l'ouvre en plein écran avec sa légende.
 
-Il y a deux endroits où l'on modifie, et ils ne se mélangent pas :
+Sur un intérieur, la carte en pointillés **Nouvelle pièce** est toujours
+visible : elle ouvre une fenêtre où l'on nomme la pièce et où l'on dépose ses
+photos dans la foulée. Rien n'est écrit tant qu'on n'a pas validé.
+
+Le reste se modifie depuis l'endroit concerné :
 
 | Bouton | Ce qu'il ouvre |
 |---|---|
-| **Modifier** sur un mood board | ajouter une pièce, supprimer une pièce |
+| **Nouvelle pièce** (carte en pointillés) | nom de la pièce et premières photos |
 | **Modifier** dans une pièce | photos, légendes, nom et description de la pièce |
-
-Pendant qu'on modifie un board, les deux autres sont verrouillés : on ne touche
-pas chez les voisins par distraction.
+| **Supprimer des pièces** sur un intérieur | les croix de suppression sur les cartes |
+| **Modifier** sur l'extérieur | photos et légendes de la galerie |
 
 Les suppressions sont immédiates, sans fenêtre de confirmation, mais un bandeau
 **Annuler** reste sept secondes en bas de l'écran. Tant qu'il est là, rien n'est

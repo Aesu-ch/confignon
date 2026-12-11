@@ -26,6 +26,11 @@ const BOARDS = {
   exterieur: "Extérieur · partagé",
 };
 
+/* L'extérieur n'a pas de pièces : c'est une galerie unique, puisque la façade,
+   les fenêtres et la toiture se regardent ensemble. Les photos y vivent quand
+   même dans une pièce, créée au premier envoi et jamais montrée. */
+const GALLERY = "exterieur";
+
 const THUMB_SIDE = 900;   // vignettes des grilles
 const LARGE_SIDE = 1800;  // plein écran
 const GRACE_MS   = 7000;  // délai avant qu'une suppression devienne définitive
@@ -51,6 +56,19 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const room = () => rooms.find((r) => r.id === roomId);
+const isGallery = () => board === GALLERY;
+const descTitle = () => (isGallery() ? "Description de l'extérieur" : "Description de la maison");
+
+/* La pièce unique de la galerie, créée à la demande. */
+async function galleryRoom() {
+  if (rooms[0]) return rooms[0];
+  const { data, error } = await sb.from("confignon_rooms")
+    .insert({ board, name: "Extérieur", position: 0 }).select().single();
+  if (error) throw error;
+  const r = { ...data, photos: [] };
+  rooms.push(r);
+  return r;
+}
 
 /* Le bucket est public : l'URL se construit sans signature, et le CDN peut
    la mettre en cache. Les chemins sont des UUID, donc non devinables. */
@@ -118,6 +136,7 @@ async function route() {
   roomId = want.room;
 
   if (roomId === "description") return renderDescription();
+  if (isGallery()) { roomId = null; return render(); }
   if (roomId && !room()) { go(board); return; }
   render();
 }
@@ -126,8 +145,37 @@ function render() {
   if (!entered) return renderGate();
   if (!board) return renderHome();
   if (roomId === "description") return renderDescription();
+  if (isGallery()) return renderGallery();
   if (roomId) return renderRoom();
   return renderBoard();
+}
+
+/* La barre du haut est la même partout : le mot-symbole, les trois boards,
+   et le bouton de modification de l'écran courant. */
+function topbar(buttons) {
+  const pills = Object.keys(BOARDS).map((k) =>
+    '<button class="pill' + (k === board ? " on" : "") + '" data-go="' + k + '"' +
+    (edit && k !== board ? " disabled" : "") + ">" +
+    esc(BOARDS[k].split(" · ")[0]) + (edit && k !== board ? " ⌁" : "") + "</button>").join("");
+  return '<div class="bar"><button class="wordmark" id="to-home">Confignon</button>' +
+    '<div class="toggle">' + pills + "</div>" + buttons + "</div>";
+}
+
+function wireTopbar() {
+  app.querySelector("#to-home").onclick = () => go(null);
+  app.querySelectorAll("[data-go]").forEach((el) =>
+    el.onclick = () => { if (!el.disabled) go(el.dataset.go); });
+}
+
+/* La carte de description, en tête de chaque board. */
+function descCard() {
+  const preview = stripTags(description);
+  return '<div class="cardwrap"><button class="card desc" data-open="description">' +
+    '<span class="doc">¶</span>' +
+    '<span class="lines"><span></span><span></span><span></span></span>' +
+    (preview ? '<span class="prev">' + esc(preview.slice(0, 110)) + (preview.length > 110 ? "…" : "") + "</span>" : "") +
+    '<span class="foot"><span class="nm">' + esc(descTitle()) + "</span>" +
+    '<span class="ct">' + (preview ? "à relire" : "vide") + "</span></span></button></div>";
 }
 
 /* ------------------------------------------------------------------ entrée */
@@ -221,25 +269,12 @@ function renderHome() {
 /* ------------------------------------------------------------- un board */
 
 function renderBoard() {
-  const pills = Object.keys(BOARDS).map((k) =>
-    '<button class="pill' + (k === board ? " on" : "") + '" data-go="' + k + '"' +
-    (edit && k !== board ? " disabled" : "") + ">" +
-    esc(BOARDS[k].split(" · ")[0]) + (edit && k !== board ? " ⌁" : "") + "</button>").join("");
+  const cards = [descCard()];
 
-  const preview = stripTags(description);
-  const cards = [];
-
-  if (edit) {
-    cards.push('<div class="cardwrap"><button class="card new" id="new-room">' +
-      '<span class="plus">+</span><span>Nouvelle pièce</span></button></div>');
-  }
-
-  cards.push('<div class="cardwrap"><button class="card desc" data-open="description">' +
-    '<span class="doc">¶</span>' +
-    '<span class="lines"><span></span><span></span><span></span></span>' +
-    (preview ? '<span class="prev">' + esc(preview.slice(0, 110)) + (preview.length > 110 ? "…" : "") + "</span>" : "") +
-    '<span class="foot"><span class="nm">Description de la maison</span>' +
-    '<span class="ct">' + (preview ? "à relire" : "vide") + "</span></span></button></div>");
+  /* La carte de création est toujours là, sans passer par « Modifier » :
+     c'est le geste le plus fréquent, il ne mérite pas de préalable. */
+  cards.push('<div class="cardwrap"><button class="card new" id="new-room">' +
+    '<span class="plus">+</span><span>Nouvelle pièce</span></button></div>');
 
   rooms.forEach((r) => {
     const cover = r.photos[0];
@@ -255,16 +290,12 @@ function renderBoard() {
   });
 
   app.innerHTML =
-    '<div class="bar"><button class="wordmark" id="to-home">Confignon</button>' +
-    '<div class="toggle">' + pills + "</div>" +
-    '<button class="btn' + (edit ? " solid" : "") + '" id="toggle-edit">' +
-      (edit ? "Terminé" : "Modifier") + "</button></div>" +
+    topbar('<button class="btn' + (edit ? " solid" : "") + '" id="toggle-edit">' +
+      (edit ? "Terminé" : "Supprimer des pièces") + "</button>") +
     (loading ? '<p class="msg">Chargement…</p>' : '<div class="grid">' + cards.join("") + "</div>") +
-    (edit ? '<p class="msg">Vous modifiez ' + esc(BOARDS[board]) + " — « Terminé » pour changer de board</p>" : "");
+    (edit ? '<p class="msg">Cliquez sur la croix d\'une pièce pour la supprimer</p>' : "");
 
-  app.querySelector("#to-home").onclick = () => go(null);
-  app.querySelectorAll("[data-go]").forEach((el) =>
-    el.onclick = () => { if (!el.disabled) go(el.dataset.go); });
+  wireTopbar();
   app.querySelector("#toggle-edit").onclick = () => { edit = !edit; render(); };
   app.querySelectorAll("[data-open]").forEach((el) =>
     el.onclick = () => go(board, el.dataset.open));
@@ -272,32 +303,61 @@ function renderBoard() {
     el.onclick = () => removeRoom(el.dataset.killRoom));
 
   const nw = app.querySelector("#new-room");
-  if (nw) nw.onclick = () => startNewRoom(nw);
+  if (nw) nw.onclick = () => openNewRoom();
 }
 
-function startNewRoom(card) {
-  card.innerHTML = '<span class="plus">+</span><input placeholder="Nom de la pièce" aria-label="Nom de la pièce">';
-  const input = card.querySelector("input");
-  input.focus();
-  let done = false;
-  const commit = async () => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    if (!name) return render();
-    const position = rooms.length ? Math.max(...rooms.map((r) => r.position || 0)) + 1 : 0;
-    const { data, error } = await sb.from("confignon_rooms")
-      .insert({ board, name, position }).select().single();
-    if (error) { render(); return oops(error); }
-    rooms.push({ ...data, photos: [] });
-    render();
-  };
-  input.onkeydown = (e) => {
-    if (e.key === "Enter") { e.preventDefault(); commit(); }
-    if (e.key === "Escape") { done = true; render(); }
-  };
-  input.onblur = commit;
-  card.onclick = null;
+/* ------------------------------------------------------- l'extérieur partagé */
+
+/* Pas de pièces ici : la description, puis les photos, et c'est tout. */
+function renderGallery() {
+  const r = rooms[0];
+  const photos = r ? r.photos : [];
+
+  const body = edit
+    ? '<button class="addzone" id="add-photos-2"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
+      '<div class="editrows">' +
+      photos.map((p, i) =>
+        '<div class="erow"><div style="position:relative">' +
+        '<button class="kill" data-kill-photo="' + p.id + '" aria-label="Supprimer la photo">×</button>' +
+        '<div class="shot"><img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async"></div>' +
+        '</div><div class="side"><span class="ix">photo ' + (i + 1) + " / " + photos.length + "</span>" +
+        '<input class="field" data-caption="' + p.id + '" value="' + esc(p.caption || "") +
+        '" placeholder="Pourquoi cette photo ?" aria-label="Légende de la photo"></div></div>').join("") +
+      "</div>"
+    : (photos.length
+        ? '<div class="mosaic">' + photos.map((p) =>
+            '<button class="tile" data-photo="' + p.id + '">' +
+            '<img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async">' +
+            "</button>").join("") + "</div>"
+        : '<p class="msg">Aucune photo pour l\'instant. Cliquez sur « Ajouter des photos ».</p>');
+
+  app.innerHTML =
+    topbar((edit
+      ? '<button class="btn" id="add-photos">+ Ajouter des photos</button>' +
+        '<button class="btn solid" id="toggle-edit">Terminé</button>'
+      : '<button class="btn" id="toggle-edit">Modifier</button>')) +
+    '<div class="gallery-head">' + descCard() + "</div>" +
+    (loading ? '<p class="msg">Chargement…</p>' : body);
+
+  wireTopbar();
+  app.querySelector("#toggle-edit").onclick = () => { edit = !edit; render(); };
+  app.querySelectorAll("[data-open]").forEach((el) =>
+    el.onclick = () => go(board, el.dataset.open));
+
+  app.querySelectorAll("[data-caption]").forEach((el) => {
+    el.oninput = () => {
+      const p = photos.find((x) => x.id === el.dataset.caption);
+      if (p) p.caption = el.value;
+      queueCaption(el.dataset.caption, el.value);
+    };
+  });
+  app.querySelectorAll("[data-photo]").forEach((el) =>
+    el.onclick = () => lightbox(photos.find((p) => p.id === el.dataset.photo)));
+  app.querySelectorAll("[data-kill-photo]").forEach((el) =>
+    el.onclick = () => removePhoto(el.dataset.killPhoto, r));
+
+  [app.querySelector("#add-photos"), app.querySelector("#add-photos-2")]
+    .forEach((el) => { if (el) el.onclick = () => pickInto(null); });
 }
 
 /* La suppression est immédiate et sans fenêtre de confirmation : la ligne part
@@ -415,7 +475,7 @@ function renderRoom() {
   if (kr) kr.onclick = () => removeRoom(r.id);
 
   [app.querySelector("#add-photos"), app.querySelector("#add-photos-2")]
-    .forEach((el) => { if (el) el.onclick = () => picker.click(); });
+    .forEach((el) => { if (el) el.onclick = () => pickInto(r); });
 }
 
 async function saveRoom() {
@@ -445,8 +505,8 @@ function queueCaption(id, value) {
   }, 700);
 }
 
-async function removePhoto(id) {
-  const r = room();
+async function removePhoto(id, inRoom) {
+  const r = inRoom || room();
   const i = r.photos.findIndex((p) => p.id === id);
   if (i < 0) return;
   const gone = r.photos[i];
@@ -508,26 +568,24 @@ async function shrink(file, maxSide, quality) {
   return { blob, w, h };
 }
 
-picker.onchange = async () => {
-  const r = room();
-  const files = Array.from(picker.files || []);
-  picker.value = "";
-  if (!r || !files.length) return;
+/* La pièce visée par le prochain envoi : une pièce ouverte, ou la galerie,
+   dont la pièce unique n'est créée qu'au moment où une photo arrive. */
+let pendingTarget = null;
 
-  const progress = (text) => {
-    const zone = app.querySelector("#add-photos-2");
-    if (!zone) return;
-    zone.classList.add("busy");
-    zone.innerHTML = '<span class="plus">↑</span><span>' + text + "</span>";
-    const btn = app.querySelector("#add-photos");
-    if (btn) btn.disabled = true;
-  };
+function pickInto(target) {
+  pendingTarget = target;
+  picker.click();
+}
 
+/* Envoi d'un lot de fichiers dans une pièce. Chaque photo est compressée sur
+   l'appareil, déposée en deux tailles, puis inscrite en base. Renvoie le
+   nombre d'envois réussis et la liste des échecs. */
+async function uploadFiles(r, files, progress) {
   let done = 0;
   const failed = [];
 
   for (const file of files) {
-    progress("Envoi " + (done + 1) + " sur " + files.length + "…");
+    if (progress) progress(done + 1, files.length);
     try {
       const id = crypto.randomUUID();
       const base = board + "/" + r.id + "/" + id;
@@ -558,19 +616,128 @@ picker.onchange = async () => {
 
       r.photos.push(data);
       done++;
-      render();
     } catch (e) {
       failed.push(file.name + " — " + (e.message || "échec"));
     }
   }
+  return { done, failed };
+}
 
+picker.onchange = async () => {
+  const files = Array.from(picker.files || []);
+  picker.value = "";
+  if (!files.length) return;
+
+  let r = pendingTarget;
+  pendingTarget = null;
+  try {
+    if (!r && isGallery()) r = await galleryRoom();
+  } catch (e) { return oops(e); }
+  if (!r) return;
+
+  const progress = (n, total) => {
+    const zone = app.querySelector("#add-photos-2");
+    if (zone) {
+      zone.classList.add("busy");
+      zone.innerHTML = '<span class="plus">↑</span><span>Envoi ' + n + " sur " + total + "…</span>";
+    }
+    const btn = app.querySelector("#add-photos");
+    if (btn) btn.disabled = true;
+  };
+
+  const { done, failed } = await uploadFiles(r, files, progress);
   render();
-  if (failed.length) {
-    oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
-  } else if (done) {
-    toast(done + " photo" + (done > 1 ? "s" : "") + " ajoutée" + (done > 1 ? "s" : ""));
-  }
+
+  if (failed.length) oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
+  else if (done) toast(done + " photo" + (done > 1 ? "s" : "") + " ajoutée" + (done > 1 ? "s" : ""));
 };
+
+/* ------------------------------------------------------ créer une pièce */
+
+/* Une seule fenêtre : on nomme la pièce et on dépose ses photos dans la
+   foulée. Rien n'est écrit tant qu'on n'a pas validé. */
+function openNewRoom() {
+  let files = [];
+
+  const box = document.createElement("div");
+  box.className = "modal";
+  box.innerHTML =
+    '<div class="modal-card" role="dialog" aria-label="Nouvelle pièce">' +
+      '<div class="mono">Nouvelle pièce</div>' +
+      '<input class="field" id="nr-name" placeholder="Salle de bain, entrée, dressing…" aria-label="Nom de la pièce">' +
+      '<button class="addzone" id="nr-add"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
+      '<div class="thumbs" id="nr-thumbs"></div>' +
+      '<p class="msg" id="nr-msg" hidden></p>' +
+      '<div class="modal-menu">' +
+        '<button class="btn quiet" id="nr-cancel">Annuler</button>' +
+        '<button class="btn solid" id="nr-ok">Créer la pièce</button>' +
+      "</div>" +
+    "</div>" +
+    '<input type="file" id="nr-files" accept="image/*" multiple hidden>';
+  document.body.appendChild(box);
+
+  const name = box.querySelector("#nr-name");
+  const thumbs = box.querySelector("#nr-thumbs");
+  const msg = box.querySelector("#nr-msg");
+  const input = box.querySelector("#nr-files");
+  const ok = box.querySelector("#nr-ok");
+  name.focus();
+
+  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  box.onclick = (e) => { if (e.target === box) close(); };
+
+  const paint = () => {
+    thumbs.innerHTML = files.map((f, i) =>
+      '<span class="thumb"><img src="' + URL.createObjectURL(f) + '" alt="">' +
+      '<button class="kill" data-drop="' + i + '" aria-label="Retirer">×</button></span>').join("");
+    thumbs.querySelectorAll("[data-drop]").forEach((el) =>
+      el.onclick = () => { files.splice(Number(el.dataset.drop), 1); paint(); });
+  };
+
+  box.querySelector("#nr-add").onclick = () => input.click();
+  input.onchange = () => {
+    files = files.concat(Array.from(input.files || []));
+    input.value = "";
+    paint();
+  };
+
+  box.querySelector("#nr-cancel").onclick = close;
+
+  ok.onclick = async () => {
+    const n = name.value.trim();
+    if (!n) {
+      msg.hidden = false;
+      msg.className = "msg err";
+      msg.textContent = "Donnez un nom à la pièce.";
+      return name.focus();
+    }
+    ok.disabled = true;
+    msg.hidden = false;
+    msg.className = "msg";
+    msg.textContent = "Création…";
+
+    const position = rooms.length ? Math.max(...rooms.map((r) => r.position || 0)) + 1 : 0;
+    const { data, error } = await sb.from("confignon_rooms")
+      .insert({ board, name: n, position }).select().single();
+    if (error) { ok.disabled = false; msg.className = "msg err"; msg.textContent = error.message; return; }
+
+    const r = { ...data, photos: [] };
+    rooms.push(r);
+
+    let failed = [];
+    if (files.length) {
+      const res = await uploadFiles(r, files, (i, t) => {
+        msg.textContent = "Envoi " + i + " sur " + t + "…";
+      });
+      failed = res.failed;
+    }
+    close();
+    render();
+    if (failed.length) oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
+  };
+}
 
 /* ----------------------------------------------------------- plein écran */
 

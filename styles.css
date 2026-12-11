@@ -233,6 +233,33 @@ textarea.rdesc:focus{outline:none;border-color:var(--ink-2)}
 .editor ul,.editor ol{margin:0 0 16px;padding-left:20px}
 .editor .vide{color:var(--ink-3);font-style:italic}
 
+/* --------------------------------------------- l'extérieur et la fenêtre */
+
+/* Sur la galerie, la carte de description est seule : on la cadre pour
+   qu'elle ne s'étire pas sur toute la largeur. */
+.gallery-head{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:18px}
+@media (min-width:780px){.gallery-head{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}}
+.gallery-head .cardwrap{grid-column:span 1}
+
+.modal{
+  position:fixed;inset:0;z-index:70;background:rgba(24,23,20,.55);
+  display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto;
+}
+.modal-card{
+  background:var(--surface);border:1px solid var(--rule-2);border-radius:20px;
+  padding:22px;width:420px;max-width:100%;display:flex;flex-direction:column;gap:12px;
+  max-height:88vh;overflow:auto;
+}
+.modal-card .addzone{margin-top:4px;padding:18px}
+.modal-menu{display:flex;justify-content:flex-end;gap:8px;align-items:center;margin-top:4px}
+.modal-card .msg{margin:0}
+
+.thumbs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.thumbs:empty{display:none}
+.thumb{position:relative;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:var(--surface-2)}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb .kill{top:4px;right:4px;width:22px;height:22px;font-size:13px}
+
 /* ------------------------------------------------- plein écran et bandeau */
 
 .lightbox{
