@@ -107,6 +107,7 @@ function route() {
   view.villa = w.villa;
   view.screen = w.board ? "board" : "cover";
   render();
+  refresh();
 }
 
 /* ------------------------------------------------------------------ entrée */
@@ -139,6 +140,7 @@ function renderGate(error) {
     }
     entered = true;
     await load();
+    ecouter();
     route();
   };
 }
@@ -155,6 +157,42 @@ async function load() {
   loading = false;
   if (error) { images = []; return oops(error); }
   images = data || [];
+}
+
+/* Relecture silencieuse : on ne vide pas l'écran, on le remplace une fois
+   les nouvelles données arrivées. Sert à rattraper ce que les autres ont
+   déposé pendant qu'on regardait ailleurs. */
+let relecture = null;
+async function refresh() {
+  if (!entered || relecture) return;
+  relecture = (async () => {
+    const { data, error } = await sb
+      .from("confignon_images")
+      .select("id,section,floor,space,villa,part,description,thumb_path,large_path,width,height,position,created_at")
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (!error && data) {
+      const avant = JSON.stringify(images.map((p) => p.id + p.description + p.floor + p.space + p.part));
+      const apres = JSON.stringify(data.map((p) => p.id + p.description + p.floor + p.space + p.part));
+      images = data;
+      if (avant !== apres) render();
+    }
+    relecture = null;
+  })();
+}
+
+/* Trois filets pour ne jamais rater une photo des autres : à chaque
+   changement d'écran, au retour sur l'onglet, et en direct. */
+function ecouter() {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
+  window.addEventListener("focus", refresh);
+  sb.channel("confignon-images")
+    .on("postgres_changes",
+        { event: "*", schema: "public", table: "confignon_images" },
+        () => refresh())
+    .subscribe();
 }
 
 /* ----------------------------------------------------------------- rendu */
@@ -583,6 +621,6 @@ sb.auth.onAuthStateChange((event) => {
   suivreEcran();
   const { data } = await sb.auth.getSession();
   entered = !!(data && data.session);
-  if (entered) await load();
+  if (entered) { await load(); ecouter(); }
   route();
 })();
