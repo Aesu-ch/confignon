@@ -147,18 +147,22 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 @media (min-width:780px){.briefhead .t{font-size:19px}}
 .briefhead .btn{margin-left:auto}
 
-.doc{font-family:var(--serif);font-size:15.5px;line-height:1.8;color:var(--ink)}
+.doc{font-family:var(--serif);font-size:15.5px;line-height:1.62;color:var(--ink)}
 @media (min-width:780px){.doc{font-size:16px}}
 .doc h1,.doc h2,.doc h3,.doc h4{color:var(--ink)}
-.doc h1{font-family:var(--sans);font-weight:300;font-size:26px;letter-spacing:-.015em;line-height:1.2;margin:30px 0 12px}
-.doc h2{font-family:var(--sans);font-weight:400;font-size:20px;letter-spacing:-.01em;line-height:1.25;margin:28px 0 10px}
-.doc h3{font-family:var(--sans);font-weight:400;font-size:14px;letter-spacing:.09em;text-transform:uppercase;margin:26px 0 9px}
-.doc h4{font-family:var(--serif);font-style:italic;font-weight:400;font-size:17px;margin:22px 0 8px}
-.doc h1:first-child,.doc h2:first-child,.doc h3:first-child,.doc h4:first-child{margin-top:14px}
+.doc h1{font-family:var(--sans);font-weight:300;font-size:26px;letter-spacing:-.015em;line-height:1.2;margin:18px 0 6px}
+.doc h2{font-family:var(--sans);font-weight:400;font-size:20px;letter-spacing:-.01em;line-height:1.25;margin:16px 0 5px}
+.doc h3{font-family:var(--sans);font-weight:400;font-size:14px;letter-spacing:.09em;text-transform:uppercase;margin:14px 0 4px}
+.doc h4{font-family:var(--serif);font-style:italic;font-weight:400;font-size:17px;margin:12px 0 4px}
+.doc h1:first-child,.doc h2:first-child,.doc h3:first-child,.doc h4:first-child{margin-top:0}
+/* Deux titres qui se suivent n'ont pas besoin d'un blanc entre eux. */
+.doc h1+h2,.doc h1+h3,.doc h1+h4,.doc h2+h3,.doc h2+h4,.doc h3+h4,
+.doc h2+h1,.doc h3+h1,.doc h3+h2,.doc h4+h1,.doc h4+h2,.doc h4+h3{margin-top:6px}
 .doc u{text-decoration:underline;text-underline-offset:2px}
-.doc p{margin:0 0 14px}
-.doc ul,.doc ol{margin:0 0 16px;padding-left:20px}
-.doc li{margin-bottom:4px}
+.doc p{margin:0 0 7px}
+.doc ul,.doc ol{margin:0 0 8px;padding-left:19px}
+.doc li{margin-bottom:1px}
+.doc li>p{margin:0}
 .doc b,.doc strong{font-weight:500}
 .doc[contenteditable]{outline:none;border:1px solid var(--rule-2);border-radius:14px;background:var(--surface);padding:20px 22px;min-height:60vh;margin-top:14px}
 .doc[contenteditable]:focus{border-color:var(--ink-2)}
