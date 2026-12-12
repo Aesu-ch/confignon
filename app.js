@@ -1,202 +1,133 @@
 /* Confignon — mood board des deux villas jumelles.
 
-   Trois espaces : l'intérieur Lovera, l'intérieur Walder, et l'extérieur
-   partagé qui doit s'accorder entre les deux familles. Chaque espace contient
-   des pièces, chaque pièce des photos légendées, plus une description libre.
+   Trois espaces : l'intérieur Lovera, l'intérieur Walder, et l'extérieur,
+   qui se regarde une villa à la fois puisque les deux façades doivent
+   s'accorder. Une photo porte elle-même son classement : section, puis
+   étage et espace pour un intérieur, villa et partie pour l'extérieur.
 
-   Un seul mot de passe, demandé à l'ouverture et retenu par l'appareil. Il ne
-   vit pas dans ce fichier : il est vérifié par Supabase, et sans lui la base
-   ne rend rien du tout — ni les pièces, ni les légendes.
+   Un seul mot de passe, demandé à l'ouverture et retenu par l'appareil. Il
+   ne vit pas dans ce fichier : Supabase le vérifie, et sans session la base
+   ne rend rien.
 
-   Les photos sont redimensionnées et converties en WebP sur l'appareil avant
-   l'envoi : une vignette pour les grilles, une grande pour le plein écran.
-   Un envoi depuis un téléphone en 4G passe ainsi en quelques secondes. */
+   Les photos sont redimensionnées et converties en WebP sur l'appareil, en
+   deux tailles : une vignette pour les mosaïques, une grande pour le plein
+   écran. L'original n'est pas conservé. */
 
 const SUPABASE_URL = "https://gfpffprwjxkkfxxelgiw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_B1S4ltR6agTUBMi9cn2jqg_d5ZamIV3";
 const BUCKET       = "confignon-photos";
 
-/* Le compte est partagé : l'adresse ne protège rien et ne sert qu'à le nommer,
-   seul le mot de passe compte et il n'apparaît nulle part ici. */
+/* Compte partagé : l'adresse ne protège rien et ne sert qu'à le nommer. */
 const ACCOUNT = "maison@confignon.ch";
 
-const BOARDS = {
-  lovera:    "Lovera · intérieur",
-  walder:    "Walder · intérieur",
-  exterieur: "Extérieur · partagé",
+const VILLAS = { lovera: "Villa Lovera", walder: "Villa Walder" };
+const FLOORS = { ss: "Sous-sol", rez: "Rez-de-chaussée", et1: "Premier étage" };
+const CODE   = { ss: "—1", rez: "0", et1: "+1" };
+const PARTS  = { facade: "Façade", garage: "Garage", jardin: "Jardin", terrasse: "Terrasse" };
+
+/* Listes figées : on choisit un espace, on n'en crée pas. */
+const SPACES = {
+  ss:  ["Entrée 1", "Entrée 2", "Buanderie", "Cave", "Fitness", "Chambre d'amis",
+        "Bureau", "Salle de bain 1", "Salle de jeux", "Couloir"],
+  rez: ["Salon", "Cuisine", "Salle à manger", "Bureau", "Salle de bain 1",
+        "Chambre 1", "Chambre 2", "Salle de bain 2"],
+  et1: ["Chambre 1", "Chambre 2", "Chambre 3", "Chambre 4", "Salle de bain 1",
+        "Salle de bain 2", "Couloir", "Dressing", "Suite parentale", "Bureau",
+        "Espace commun", "Salle de jeux"],
 };
 
-/* L'extérieur n'a pas de pièces : c'est une galerie unique, puisque la façade,
-   les fenêtres et la toiture se regardent ensemble. Les photos y vivent quand
-   même dans une pièce, créée au premier envoi et jamais montrée. */
-const GALLERY = "exterieur";
-
-const THUMB_SIDE = 900;   // vignettes des grilles
-const LARGE_SIDE = 1800;  // plein écran
-const GRACE_MS   = 7000;  // délai avant qu'une suppression devienne définitive
+const THUMB_SIDE = 900;    // mosaïques
+const LARGE_SIDE = 2000;   // plein écran
+const GRACE_MS   = 7000;   // sursis avant qu'une suppression soit définitive
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true },
 });
 
 const app = document.getElementById("app");
-const picker = document.getElementById("picker");
+const pick = document.getElementById("pick");
 
-let entered = false;      // session Supabase valide
-let board = null;         // clé du mood board ouvert
-let rooms = [];           // pièces du board courant, photos incluses
-let description = "";     // description de la maison, pour ce board
-let roomId = null;        // pièce ouverte
-let edit = false;         // mode modification, lié à l'écran courant
+let entered = false;
+let images = [];
 let loading = false;
+let view = { screen: "cover", board: null, villa: null, menu: false, open: null };
+let full = null, dlg = null, undoEl = null, undoTimer = null;
 
 /* ------------------------------------------------------------------ outils */
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const room = () => rooms.find((r) => r.id === roomId);
-const isGallery = () => board === GALLERY;
-const descTitle = () => (isGallery() ? "Description de l'extérieur" : "Description de la maison");
+/* Bucket public : URL directe, donc cache CDN. Les chemins sont des UUID. */
+const url = (path) => `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
 
-/* La pièce unique de la galerie, créée à la demande. */
-async function galleryRoom() {
-  if (rooms[0]) return rooms[0];
-  const { data, error } = await sb.from("confignon_rooms")
-    .insert({ board, name: "Extérieur", position: 0 }).select().single();
-  if (error) throw error;
-  const r = { ...data, photos: [] };
-  rooms.push(r);
-  return r;
-}
+const label = (p) => p.section === "exterieur"
+  ? "Extérieur · " + VILLAS[p.villa].replace("Villa ", "") + " · " + PARTS[p.part]
+  : VILLAS[p.section] + " · " + FLOORS[p.floor] + " · " + p.space;
 
-/* Le bucket est public : l'URL se construit sans signature, et le CDN peut
-   la mettre en cache. Les chemins sont des UUID, donc non devinables. */
-const photoUrl = (path) =>
-  `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
-
-function stripTags(html) {
-  const d = document.createElement("div");
-  d.innerHTML = html || "";
-  return (d.textContent || "").trim();
-}
-
-function toast(message, undoLabel, onUndo, isError) {
-  document.querySelectorAll(".toast").forEach((t) => t.remove());
-  const t = document.createElement("div");
-  t.className = "toast" + (isError ? " err" : "");
+function toast(message, actionLabel, onAction) {
+  clearTimeout(undoTimer);
+  if (undoEl) undoEl.remove();
+  undoEl = document.createElement("div");
+  undoEl.className = "undo";
   const span = document.createElement("span");
   span.textContent = message;
-  t.appendChild(span);
-  if (undoLabel) {
+  undoEl.appendChild(span);
+  if (actionLabel) {
     const b = document.createElement("button");
-    b.textContent = undoLabel;
-    b.onclick = () => { t.remove(); onUndo(); };
-    t.appendChild(b);
+    b.textContent = actionLabel;
+    b.onclick = () => { undoEl.remove(); undoEl = null; onAction(); };
+    undoEl.appendChild(b);
   }
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), undoLabel ? GRACE_MS : 5000);
-  return t;
+  document.body.appendChild(undoEl);
+  undoTimer = setTimeout(() => { if (undoEl) { undoEl.remove(); undoEl = null; } },
+    actionLabel ? GRACE_MS : 4500);
 }
 
-const oops = (e) =>
-  toast(typeof e === "string" ? e : (e?.message || "Échec de l'enregistrement."), null, null, true);
+const oops = (e) => toast(typeof e === "string" ? e : (e?.message || "Échec."));
 
 /* -------------------------------------------------------------- navigation */
 
-/* L'adresse porte l'écran courant pour que le bouton retour du téléphone
-   fasse ce qu'on attend de lui. */
 function readHash() {
-  const parts = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
-  return { board: BOARDS[parts[0]] ? parts[0] : null, room: parts[1] || null };
+  const p = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (p[0] === "exterieur") return { board: "exterieur", villa: VILLAS[p[1]] ? p[1] : "lovera" };
+  if (VILLAS[p[0]]) return { board: p[0], villa: null };
+  return { board: null, villa: null };
 }
 
-function go(b, r) {
-  const h = b ? "#/" + b + (r ? "/" + r : "") : "#/";
+function go(board, villa) {
+  const h = !board ? "#/" : "#/" + board + (villa ? "/" + villa : "");
   if (location.hash === h) route(); else location.hash = h;
 }
 
-async function route() {
-  const want = readHash();
-  edit = false;
-
-  if (!entered) return renderGate();
-
-  if (!want.board) { board = null; roomId = null; return renderHome(); }
-
-  if (want.board !== board) {
-    board = want.board;
-    roomId = null;
-    rooms = [];
-    description = "";
-    loading = true;
-    render();            // barre et squelette tout de suite, données ensuite
-    await loadBoard();
-  }
-  roomId = want.room;
-
-  if (roomId === "description") return renderDescription();
-  if (isGallery()) { roomId = null; return render(); }
-  if (roomId && !room()) { go(board); return; }
+function route() {
+  const w = readHash();
+  view.menu = false;
+  view.board = w.board;
+  view.villa = w.villa;
+  view.screen = w.board ? "board" : "cover";
   render();
-}
-
-function render() {
-  if (!entered) return renderGate();
-  if (!board) return renderHome();
-  if (roomId === "description") return renderDescription();
-  if (isGallery()) return renderGallery();
-  if (roomId) return renderRoom();
-  return renderBoard();
-}
-
-/* La barre du haut est la même partout : le mot-symbole, les trois boards,
-   et le bouton de modification de l'écran courant. */
-function topbar(buttons) {
-  const pills = Object.keys(BOARDS).map((k) =>
-    '<button class="pill' + (k === board ? " on" : "") + '" data-go="' + k + '"' +
-    (edit && k !== board ? " disabled" : "") + ">" +
-    esc(BOARDS[k].split(" · ")[0]) + (edit && k !== board ? " ⌁" : "") + "</button>").join("");
-  return '<div class="bar"><button class="wordmark" id="to-home">Confignon</button>' +
-    '<div class="toggle">' + pills + "</div>" + buttons + "</div>";
-}
-
-function wireTopbar() {
-  app.querySelector("#to-home").onclick = () => go(null);
-  app.querySelectorAll("[data-go]").forEach((el) =>
-    el.onclick = () => { if (!el.disabled) go(el.dataset.go); });
-}
-
-/* La carte de description, en tête de chaque board. */
-function descCard() {
-  const preview = stripTags(description);
-  return '<div class="cardwrap"><button class="card desc" data-open="description">' +
-    '<span class="doc">¶</span>' +
-    '<span class="lines"><span></span><span></span><span></span></span>' +
-    (preview ? '<span class="prev">' + esc(preview.slice(0, 110)) + (preview.length > 110 ? "…" : "") + "</span>" : "") +
-    '<span class="foot"><span class="nm">' + esc(descTitle()) + "</span>" +
-    '<span class="ct">' + (preview ? "à relire" : "vide") + "</span></span></button></div>";
 }
 
 /* ------------------------------------------------------------------ entrée */
 
 function renderGate(error) {
   app.innerHTML =
+    '<div class="band"></div>' +
     '<div class="gate"><form id="gate-form" autocomplete="off">' +
       '<div class="mk">Confignon</div>' +
       "<p>Mood board des deux villas. Entrez le mot de passe pour ouvrir la page.</p>" +
-      '<input type="password" id="gate-pw" inputmode="numeric" aria-label="Mot de passe" autocomplete="current-password">' +
-      (error ? '<p class="msg err" style="margin:0">' + esc(error) + "</p>" : "") +
-      '<button type="submit" class="btn solid" id="gate-ok">Entrer</button>' +
+      '<input type="password" id="pw" inputmode="numeric" aria-label="Mot de passe" autocomplete="current-password">' +
+      (error ? '<p class="err">' + esc(error) + "</p>" : "") +
+      '<button type="submit" class="btn solid" id="ok">Entrer</button>' +
       '<span class="mono">Une seule fois par appareil</span>' +
     "</form></div>";
 
-  const input = app.querySelector("#gate-pw");
+  const input = app.querySelector("#pw");
   input.focus();
-
   app.querySelector("#gate-form").onsubmit = async (e) => {
     e.preventDefault();
-    const btn = app.querySelector("#gate-ok");
+    const btn = app.querySelector("#ok");
     btn.disabled = true;
     btn.textContent = "Un instant…";
     const { error: err } = await sb.auth.signInWithPassword({
@@ -204,342 +135,200 @@ function renderGate(error) {
     });
     if (err) {
       return renderGate(/Invalid/i.test(err.message)
-        ? "Mot de passe incorrect."
-        : "Connexion impossible : " + err.message);
+        ? "Mot de passe incorrect." : "Connexion impossible : " + err.message);
     }
     entered = true;
+    await load();
     route();
   };
 }
 
-/* ---------------------------------------------------------------- lectures */
+/* ---------------------------------------------------------------- lecture */
 
-async function loadBoard() {
+async function load() {
   loading = true;
-  const { data: rws, error: e1 } = await sb
-    .from("confignon_rooms")
-    .select("id,name,description,position,created_at")
-    .eq("board", board)
+  const { data, error } = await sb
+    .from("confignon_images")
+    .select("id,section,floor,space,villa,part,description,thumb_path,large_path,width,height,position,created_at")
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
-
-  if (e1) { loading = false; rooms = []; render(); return oops(e1); }
-
-  const ids = (rws || []).map((r) => r.id);
-  let photos = [];
-  if (ids.length) {
-    const { data: phs, error: e2 } = await sb
-      .from("confignon_photos")
-      .select("id,room_id,thumb_path,large_path,caption,position,created_at")
-      .in("room_id", ids)
-      .order("position", { ascending: true })
-      .order("created_at", { ascending: true });
-    if (e2) oops(e2); else photos = phs || [];
-  }
-
-  rooms = (rws || []).map((r) => ({
-    ...r, photos: photos.filter((p) => p.room_id === r.id),
-  }));
-
-  const { data: d } = await sb
-    .from("confignon_descriptions").select("html").eq("board", board).maybeSingle();
-  description = (d && d.html) || "";
-
   loading = false;
-  render();
+  if (error) { images = []; return oops(error); }
+  images = data || [];
 }
 
-/* ---------------------------------------------------------------- accueil */
+/* ----------------------------------------------------------------- rendu */
 
-function renderHome() {
-  app.innerHTML =
-    '<div class="home-head"><div class="mk">Confignon</div>' +
-    '<div class="sub">deux villas jumelles</div></div>' +
-    '<div class="bands">' +
-    Object.keys(BOARDS).map((k) =>
-      '<button class="band' + (k === "exterieur" ? " accent" : "") + '" data-board="' + k + '">' +
-      '<span class="nm">' + esc(BOARDS[k]) + "</span>" +
-      '<span class="ct">ouvrir</span></button>').join("") +
-    "</div>";
+function render() {
+  if (!entered) return renderGate();
 
-  app.querySelectorAll("[data-board]").forEach((el) =>
-    el.onclick = () => go(el.dataset.board));
-}
-
-/* ------------------------------------------------------------- un board */
-
-function renderBoard() {
-  /* La carte de création ouvre la grille, sans passer par aucun mode : c'est
-     le geste le plus fréquent, il mérite la première place. */
-  const cards = [
-    '<div class="cardwrap"><button class="card new" id="new-room">' +
-      '<span class="plus">+</span><span>Ajouter une pièce</span></button></div>',
-    descCard(),
-  ];
-
-  rooms.forEach((r) => {
-    const cover = r.photos[0];
-    cards.push('<div class="cardwrap">' +
-      (edit ? '<button class="kill" data-kill-room="' + r.id + '" aria-label="Supprimer la pièce">×</button>' : "") +
-      '<button class="card" data-open="' + r.id + '">' +
-      '<span class="cover">' + (cover
-        ? '<img src="' + esc(photoUrl(cover.thumb_path)) + '" alt="" loading="lazy" decoding="async">'
-        : "") + "</span>" +
-      '<span class="plate"><span class="nm">' + esc(r.name) + "</span>" +
-      '<span class="ct">' + r.photos.length + " photo" + (r.photos.length > 1 ? "s" : "") + "</span>" +
-      "</span></button></div>");
-  });
-
-  app.innerHTML =
-    topbar('<button class="btn' + (edit ? " solid" : "") + '" id="toggle-edit">' +
-      (edit ? "Terminé" : "Supprimer des pièces") + "</button>") +
-    (loading ? '<p class="msg">Chargement…</p>' : '<div class="grid">' + cards.join("") + "</div>") +
-    (edit ? '<p class="msg">Cliquez sur la croix d\'une pièce pour la supprimer</p>' : "");
-
-  wireTopbar();
-  app.querySelector("#toggle-edit").onclick = () => { edit = !edit; render(); };
-  app.querySelectorAll("[data-open]").forEach((el) =>
-    el.onclick = () => go(board, el.dataset.open));
-  app.querySelectorAll("[data-kill-room]").forEach((el) =>
-    el.onclick = () => removeRoom(el.dataset.killRoom));
-
-  const nw = app.querySelector("#new-room");
-  if (nw) nw.onclick = () => openNewRoom();
-}
-
-/* ------------------------------------------------------- l'extérieur partagé */
-
-/* Pas de pièces ici : la description, puis les photos, et c'est tout. */
-function renderGallery() {
-  const r = rooms[0];
-  const photos = r ? r.photos : [];
-
-  const body = edit
-    ? '<button class="addzone" id="add-photos-2"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
-      '<div class="editrows">' +
-      photos.map((p, i) =>
-        '<div class="erow"><div style="position:relative">' +
-        '<button class="kill" data-kill-photo="' + p.id + '" aria-label="Supprimer la photo">×</button>' +
-        '<div class="shot"><img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async"></div>' +
-        '</div><div class="side"><span class="ix">photo ' + (i + 1) + " / " + photos.length + "</span>" +
-        '<input class="field" data-caption="' + p.id + '" value="' + esc(p.caption || "") +
-        '" placeholder="Pourquoi cette photo ?" aria-label="Légende de la photo"></div></div>').join("") +
-      "</div>"
-    : (photos.length
-        ? '<div class="mosaic">' + photos.map((p) =>
-            '<button class="tile" data-photo="' + p.id + '">' +
-            '<img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async">' +
-            "</button>").join("") + "</div>"
-        : '<p class="msg">Aucune photo pour l\'instant. Cliquez sur « Ajouter des photos ».</p>');
-
-  app.innerHTML =
-    topbar((edit
-      ? '<button class="btn" id="add-photos">+ Ajouter des photos</button>' +
-        '<button class="btn solid" id="toggle-edit">Terminé</button>'
-      : '<button class="btn" id="toggle-edit">Modifier</button>')) +
-    '<div class="gallery-head">' + descCard() + "</div>" +
-    (loading ? '<p class="msg">Chargement…</p>' : body);
-
-  wireTopbar();
-  app.querySelector("#toggle-edit").onclick = () => { edit = !edit; render(); };
-  app.querySelectorAll("[data-open]").forEach((el) =>
-    el.onclick = () => go(board, el.dataset.open));
-
-  app.querySelectorAll("[data-caption]").forEach((el) => {
-    el.oninput = () => {
-      const p = photos.find((x) => x.id === el.dataset.caption);
-      if (p) p.caption = el.value;
-      queueCaption(el.dataset.caption, el.value);
-    };
-  });
-  app.querySelectorAll("[data-photo]").forEach((el) =>
-    el.onclick = () => lightbox(photos.find((p) => p.id === el.dataset.photo)));
-  app.querySelectorAll("[data-kill-photo]").forEach((el) =>
-    el.onclick = () => removePhoto(el.dataset.killPhoto, r));
-
-  [app.querySelector("#add-photos"), app.querySelector("#add-photos-2")]
-    .forEach((el) => { if (el) el.onclick = () => pickInto(null); });
-}
-
-/* La suppression est immédiate et sans fenêtre de confirmation : la ligne part
-   tout de suite, mais les fichiers restent le temps du délai de grâce, si bien
-   qu'« Annuler » remet tout en place — y compris après un changement d'écran. */
-async function removeRoom(id) {
-  const i = rooms.findIndex((r) => r.id === id);
-  if (i < 0) return;
-  const gone = rooms[i];
-  rooms.splice(i, 1);
-  if (roomId === id) { roomId = null; go(board); } else render();
-
-  const { error } = await sb.from("confignon_rooms").delete().eq("id", id);
-  if (error) { rooms.splice(i, 0, gone); render(); return oops(error); }
-
-  let undone = false;
-  toast("« " + gone.name + " » supprimée", "Annuler", async () => {
-    undone = true;
-    const { error: e1 } = await sb.from("confignon_rooms").insert({
-      id: gone.id, board, name: gone.name,
-      description: gone.description || "", position: gone.position || 0,
-    });
-    if (e1) return oops(e1);
-    if (gone.photos.length) {
-      await sb.from("confignon_photos").insert(gone.photos.map((p) => ({
-        id: p.id, room_id: gone.id, thumb_path: p.thumb_path, large_path: p.large_path,
-        caption: p.caption || "", position: p.position || 0,
-      })));
+  let h = "";
+  if (view.screen === "cover") {
+    h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button></div>';
+    h += '<div class="cover"></div>';
+  } else {
+    const title = view.board === "exterieur"
+      ? "Extérieur · " + VILLAS[view.villa].replace("Villa ", "")
+      : VILLAS[view.board];
+    h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button>' +
+      '<span class="title">' + esc(title) + "</span></div>";
+    h += '<div class="body">';
+    if (loading) {
+      h += '<p class="loading">Chargement…</p>';
+    } else if (view.board === "exterieur") {
+      Object.keys(PARTS).forEach((k) => {
+        h += section(PARTS[k], "", images.filter((p) =>
+          p.section === "exterieur" && p.villa === view.villa && p.part === k));
+      });
+    } else {
+      Object.keys(FLOORS).forEach((f) => {
+        h += section(FLOORS[f], CODE[f], images.filter((p) =>
+          p.section === view.board && p.floor === f));
+      });
     }
-    rooms.splice(i, 0, gone);
+    h += "</div>";
+  }
+  if (view.menu) h += menuHtml();
+  app.innerHTML = h;
+  wire();
+}
+
+function section(title, code, list) {
+  return '<div class="fsec"><div class="fhead"><span class="t">' + esc(title) + "</span>" +
+    (code ? '<span class="n">' + code + "</span>" : "") +
+    '<span class="c">' + list.length + "</span></div>" +
+    (list.length
+      ? '<div class="grid">' + list.map(tile).join("") + "</div>"
+      : '<div class="empty">aucune photo</div>') + "</div>";
+}
+
+function tile(p) {
+  const dims = (p.width && p.height) ? ' width="' + p.width + '" height="' + p.height + '"' : "";
+  return '<button data-full="' + p.id + '">' +
+    '<img src="' + esc(url(p.thumb_path)) + '" alt=""' + dims + ' loading="lazy" decoding="async">' +
+    '<span class="ov"><span class="k">' + esc(label(p)) + "</span>" +
+    (p.description ? '<span class="d">' + esc(p.description) + "</span>" : "") +
+    "</span></button>";
+}
+
+function menuHtml() {
+  const chev = (o) => "<s>" + (o ? "▴" : "▾") + "</s>";
+  let h = '<div class="menu"><nav>';
+  h += '<div class="msec"><button class="lbl" data-sec="exterieur">Extérieur' + chev(view.open === "exterieur") + "</button>";
+  if (view.open === "exterieur") {
+    h += '<div class="sub2">';
+    ["lovera", "walder"].forEach((v) => {
+      h += '<div><span class="vname">' + VILLAS[v].replace("Villa ", "") + "</span>" +
+        '<div class="sub3">' + Object.keys(PARTS).map((k) =>
+          '<button data-go="exterieur" data-villa="' + v + '">' + PARTS[k] + "</button>").join("") +
+        "</div></div>";
+    });
+    h += "</div>";
+  }
+  h += "</div>";
+  ["walder", "lovera"].forEach((v) => {
+    h += '<div class="msec"><button class="lbl" data-sec="' + v + '">' + VILLAS[v] + chev(view.open === v) + "</button>";
+    if (view.open === v) {
+      h += '<div class="floors">' + Object.keys(FLOORS).map((f) =>
+        '<button data-go="' + v + '"><b>' + CODE[f] + "</b>" + FLOORS[f] + "</button>").join("") + "</div>";
+    }
+    h += "</div>";
+  });
+  h += '<div class="msec add"><button class="lbl" data-add>Ajouter une photo<s>+</s></button></div>';
+  return h + "</nav></div>";
+}
+
+function wire() {
+  const m = app.querySelector("[data-menu]");
+  if (m) m.onclick = () => { view.menu = !view.menu; render(); };
+  app.querySelectorAll("[data-sec]").forEach((el) => el.onclick = () => {
+    view.open = view.open === el.dataset.sec ? null : el.dataset.sec;
     render();
   });
-
-  setTimeout(() => {
-    if (undone || !gone.photos.length) return;
-    sb.storage.from(BUCKET).remove(
-      gone.photos.flatMap((p) => [p.thumb_path, p.large_path]));
-  }, GRACE_MS);
+  app.querySelectorAll("[data-go]").forEach((el) => el.onclick = () =>
+    go(el.dataset.go, el.dataset.villa || null));
+  const a = app.querySelector("[data-add]");
+  if (a) a.onclick = () => { view.menu = false; render(); openDialog({ mode: "add" }); };
+  app.querySelectorAll("[data-full]").forEach((el) => el.onclick = () => openFull(el.dataset.full));
 }
 
-/* -------------------------------------------------------------- une pièce */
+/* ----------------------------------------------------------- plein écran */
 
-function renderRoom() {
-  const r = room();
-  if (!r) return go(board);
-
-  const head =
-    '<div class="rhead"><button class="back" id="back" aria-label="Retour">←</button>' +
-    (edit
-      ? '<input class="field" id="room-name" value="' + esc(r.name) + '" style="max-width:280px" aria-label="Nom de la pièce">'
-      : '<span class="rtitle">' + esc(r.name) + "</span>") +
-    '<span class="mono">' + r.photos.length + " photo" + (r.photos.length > 1 ? "s" : "") + "</span>" +
-    '<span class="ml" style="display:flex;gap:8px;align-items:center">' +
-    (edit
-      ? '<button class="btn" id="add-photos">+ Ajouter des photos</button>' +
-        '<button class="btn solid" id="save-room">Sauver</button>'
-      : '<button class="btn" id="edit-room">Modifier</button>') +
-    "</span></div>";
-
-  let body;
-  if (edit) {
-    body =
-      '<textarea class="rdesc" id="room-desc" placeholder="Décrivez la pièce : ce que vous voulez, les détails qui comptent.">' +
-        esc(r.description || "") + "</textarea>" +
-      '<button class="addzone" id="add-photos-2"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
-      '<div class="editrows">' +
-      r.photos.map((p, i) =>
-        '<div class="erow"><div style="position:relative">' +
-        '<button class="kill" data-kill-photo="' + p.id + '" aria-label="Supprimer la photo">×</button>' +
-        '<div class="shot"><img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async"></div>' +
-        "</div><div class=\"side\"><span class=\"ix\">photo " + (i + 1) + " / " + r.photos.length + "</span>" +
-        '<input class="field" data-caption="' + p.id + '" value="' + esc(p.caption || "") +
-        '" placeholder="Pourquoi cette photo ?" aria-label="Légende de la photo"></div></div>').join("") +
-      "</div>" +
-      '<div class="foot"><span class="note">Les photos sont compressées sur votre appareil avant l\'envoi</span>' +
-      '<button class="btn danger" id="kill-this-room">Supprimer la pièce</button></div>';
-  } else {
-    body =
-      (r.description
-        ? '<p class="roomdesc">' + esc(r.description) + "</p>"
-        : '<p class="roomdesc none">Pas encore de description pour cette pièce.</p>') +
-      (r.photos.length
-        ? '<div class="mosaic">' + r.photos.map((p) =>
-            '<button class="tile" data-photo="' + p.id + '">' +
-            '<img src="' + esc(photoUrl(p.thumb_path)) + '" alt="" loading="lazy" decoding="async">' +
-            "</button>").join("") + "</div>"
-        : '<p class="msg">Aucune photo. Cliquez sur « Modifier » pour en ajouter.</p>');
-  }
-
-  app.innerHTML = head + body;
-
-  app.querySelector("#back").onclick = () => go(board);
-
-  const ed = app.querySelector("#edit-room");
-  if (ed) ed.onclick = () => { edit = true; render(); };
-
-  const sv = app.querySelector("#save-room");
-  if (sv) sv.onclick = () => saveRoom();
-
-  app.querySelectorAll("[data-caption]").forEach((el) => {
-    el.oninput = () => {
-      const p = r.photos.find((x) => x.id === el.dataset.caption);
-      if (p) p.caption = el.value;
-      queueCaption(el.dataset.caption, el.value);
-    };
-  });
-
-  app.querySelectorAll("[data-photo]").forEach((el) =>
-    el.onclick = () => lightbox(r.photos.find((p) => p.id === el.dataset.photo)));
-
-  app.querySelectorAll("[data-kill-photo]").forEach((el) =>
-    el.onclick = () => removePhoto(el.dataset.killPhoto));
-
-  const kr = app.querySelector("#kill-this-room");
-  if (kr) kr.onclick = () => removeRoom(r.id);
-
-  [app.querySelector("#add-photos"), app.querySelector("#add-photos-2")]
-    .forEach((el) => { if (el) el.onclick = () => pickInto(r); });
+function openFull(id) {
+  const p = images.find((x) => x.id === id);
+  if (!p) return;
+  closeFull();
+  full = document.createElement("div");
+  full.className = "full";
+  full.innerHTML =
+    '<button class="x" aria-label="Fermer">×</button>' +
+    '<img src="' + esc(url(p.large_path)) + '" alt="">' +
+    (p.description ? '<p class="lgd">' + esc(p.description) + "</p>" : "") +
+    '<span class="cnt">' + esc(label(p)) + "</span>" +
+    '<span class="facts"><button data-edit>Modifier</button>' +
+    '<button class="del" data-del>Supprimer</button></span>';
+  full.onclick = (e) => {
+    if (e.target === full || e.target.classList.contains("x")) closeFull();
+  };
+  full.querySelector("[data-edit]").onclick = () => { closeFull(); openDialog({ mode: "edit", photo: p }); };
+  full.querySelector("[data-del]").onclick = () => { closeFull(); askDelete(p); };
+  document.body.appendChild(full);
 }
 
-async function saveRoom() {
-  const r = room();
-  if (!r) return;
-  const name = (app.querySelector("#room-name")?.value || "").trim();
-  const desc = (app.querySelector("#room-desc")?.value || "").trim();
-  if (!name) return oops("Une pièce a besoin d'un nom.");
+function closeFull() { if (full) { full.remove(); full = null; } }
 
-  const { error } = await sb.from("confignon_rooms")
-    .update({ name, description: desc, updated_at: new Date().toISOString() })
-    .eq("id", r.id);
-  if (error) return oops(error);
-
-  r.name = name;
-  r.description = desc;
-  edit = false;
-  render();
+/* Une question avant d'effacer, puis un sursis : la ligne part tout de suite
+   mais les fichiers restent le temps du délai, si bien qu'« Annuler » remet
+   tout en place. */
+function askDelete(p) {
+  const box = document.createElement("div");
+  box.className = "ask";
+  box.innerHTML = '<div class="askcard">' +
+    "<h4>Supprimer cette photo ?</h4>" +
+    "<p>" + (p.description ? "« " + esc(p.description.slice(0, 70)) +
+      (p.description.length > 70 ? "…" : "") + " »<br>" : "") + esc(label(p)) + "</p>" +
+    '<div class="row"><button class="btn quiet" data-no>Annuler</button>' +
+    '<button class="btn solid" data-yes>Supprimer</button></div></div>';
+  const close = () => box.remove();
+  box.onclick = (e) => { if (e.target === box) close(); };
+  box.querySelector("[data-no]").onclick = close;
+  box.querySelector("[data-yes]").onclick = () => { close(); remove(p); };
+  document.body.appendChild(box);
 }
 
-let captionTimers = {};
-function queueCaption(id, value) {
-  clearTimeout(captionTimers[id]);
-  captionTimers[id] = setTimeout(async () => {
-    const { error } = await sb.from("confignon_photos").update({ caption: value }).eq("id", id);
-    if (error) oops(error);
-  }, 700);
-}
-
-async function removePhoto(id, inRoom) {
-  const r = inRoom || room();
-  const i = r.photos.findIndex((p) => p.id === id);
+async function remove(p) {
+  const i = images.findIndex((x) => x.id === p.id);
   if (i < 0) return;
-  const gone = r.photos[i];
-  r.photos.splice(i, 1);
+  images.splice(i, 1);
   render();
 
-  const { error } = await sb.from("confignon_photos").delete().eq("id", id);
-  if (error) { r.photos.splice(i, 0, gone); render(); return oops(error); }
+  const { error } = await sb.from("confignon_images").delete().eq("id", p.id);
+  if (error) { images.splice(i, 0, p); render(); return oops(error); }
 
   let undone = false;
   toast("Photo supprimée", "Annuler", async () => {
     undone = true;
-    const { error: e1 } = await sb.from("confignon_photos").insert({
-      id: gone.id, room_id: r.id, thumb_path: gone.thumb_path, large_path: gone.large_path,
-      caption: gone.caption || "", position: gone.position || 0,
-    });
-    if (e1) return oops(e1);
-    r.photos.splice(i, 0, gone);
+    const { error: e2 } = await sb.from("confignon_images").insert(record(p, p.id));
+    if (e2) return oops(e2);
+    images.splice(i, 0, p);
     render();
   });
-
   setTimeout(() => {
-    if (undone) return;
-    sb.storage.from(BUCKET).remove([gone.thumb_path, gone.large_path]);
+    if (!undone) sb.storage.from(BUCKET).remove([p.thumb_path, p.large_path]);
   }, GRACE_MS);
 }
 
-/* ------------------------------------------------------- photos : l'envoi */
+const record = (p, id) => ({
+  id, section: p.section, floor: p.floor || null, space: p.space || null,
+  villa: p.villa || null, part: p.part || null, description: p.description || "",
+  thumb_path: p.thumb_path, large_path: p.large_path,
+  width: p.width, height: p.height, position: p.position || 0,
+});
 
-/* Redimensionnement et réencodage sur l'appareil. Deux tailles seulement :
-   l'original n'est pas conservé, 1800 px suffit largement à montrer une
-   inspiration, et le gigaoctet gratuit tient alors près de deux mille photos. */
+/* ------------------------------------------------- photos : compression */
+
+/* Deux tailles produites sur l'appareil. Envoyer 400 Ko au lieu de 5 Mo,
+   c'est la différence entre quelques secondes et une minute en 4G. */
 async function shrink(file, maxSide, quality) {
   let src = null;
   try {
@@ -552,283 +341,218 @@ async function shrink(file, maxSide, quality) {
       img.src = URL.createObjectURL(file);
     });
   }
-  const side = Math.max(src.width, src.height);
-  const scale = Math.min(1, maxSide / side);
+  const scale = Math.min(1, maxSide / Math.max(src.width, src.height));
   const w = Math.max(1, Math.round(src.width * scale));
   const h = Math.max(1, Math.round(src.height * scale));
-
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w; canvas.height = h;
   canvas.getContext("2d").drawImage(src, 0, 0, w, h);
   if (src.close) src.close();
-
-  const blob = await new Promise((resolve) =>
-    canvas.toBlob(resolve, "image/webp", quality));
+  const blob = await new Promise((r) => canvas.toBlob(r, "image/webp", quality));
   if (!blob) throw new Error("conversion impossible");
   return { blob, w, h };
 }
 
-/* La pièce visée par le prochain envoi : une pièce ouverte, ou la galerie,
-   dont la pièce unique n'est créée qu'au moment où une photo arrive. */
-let pendingTarget = null;
-
-function pickInto(target) {
-  pendingTarget = target;
-  picker.click();
+async function upload(file, section, onStep) {
+  const id = crypto.randomUUID();
+  const base = section + "/" + id;
+  if (onStep) onStep("Compression…");
+  const [thumb, large] = await Promise.all([
+    shrink(file, THUMB_SIDE, 0.72),
+    shrink(file, LARGE_SIDE, 0.82),
+  ]);
+  if (onStep) onStep("Envoi…");
+  const put = async (path, blob) => {
+    const { error } = await sb.storage.from(BUCKET).upload(path, blob, {
+      contentType: "image/webp", cacheControl: "31536000", upsert: false,
+    });
+    if (error) throw error;
+  };
+  await put(base + "-t.webp", thumb.blob);
+  await put(base + "-l.webp", large.blob);
+  return {
+    thumb_path: base + "-t.webp", large_path: base + "-l.webp",
+    width: thumb.w, height: thumb.h,
+  };
 }
 
-/* Envoi d'un lot de fichiers dans une pièce. Chaque photo est compressée sur
-   l'appareil, déposée en deux tailles, puis inscrite en base. Renvoie le
-   nombre d'envois réussis et la liste des échecs. */
-async function uploadFiles(r, files, progress) {
-  let done = 0;
-  const failed = [];
+/* ------------------------------------------------------ ajouter/modifier */
 
-  for (const file of files) {
-    if (progress) progress(done + 1, files.length);
-    try {
-      const id = crypto.randomUUID();
-      const base = board + "/" + r.id + "/" + id;
-      const thumbPath = base + "-t.webp";
-      const largePath = base + "-l.webp";
+function openDialog(opt) {
+  const edit = opt.mode === "edit";
+  const p = opt.photo;
+  const d = {
+    file: null,
+    preview: edit ? url(p.thumb_path) : null,
+    section: edit ? p.section : null,
+    floor: edit ? p.floor : null,
+    space: edit ? p.space : null,
+    villa: edit ? p.villa : null,
+    part: edit ? p.part : null,
+    description: edit ? (p.description || "") : "",
+  };
 
-      const [thumb, large] = await Promise.all([
-        shrink(file, THUMB_SIDE, 0.72),
-        shrink(file, LARGE_SIDE, 0.82),
-      ]);
+  dlg = document.createElement("div");
+  dlg.className = "dlg";
+  document.body.appendChild(dlg);
+  const close = () => { if (dlg) { dlg.remove(); dlg = null; } };
 
-      const up = async (path, blob) => {
-        const { error } = await sb.storage.from(BUCKET)
-          .upload(path, blob, { contentType: "image/webp", cacheControl: "31536000", upsert: false });
-        if (error) throw error;
+  const paint = (busy) => {
+    const ext = d.section === "exterieur";
+    let h = '<div class="card"><span class="ttl">' + (edit ? "Modifier la photo" : "Ajouter une photo") + "</span>";
+    h += '<button class="drop' + (d.preview ? " filled" : "") + '" data-pick>' +
+      (d.preview
+        ? '<img src="' + esc(d.preview) + '" alt=""><span class="swap">changer</span>'
+        : '<span class="plus">+</span><span>Choisir une photo</span>') + "</button>";
+
+    h += '<div class="frow"><span class="flab">Section</span><div class="seg">' +
+      [["exterieur", "Extérieur"], ["walder", "Villa Walder"], ["lovera", "Villa Lovera"]]
+        .map(([k, v]) => '<button data-sec="' + k + '"' + (d.section === k ? ' class="on"' : "") + ">" + v + "</button>").join("") +
+      "</div></div>";
+
+    if (ext) {
+      h += '<div class="frow"><span class="flab">Villa</span><div class="seg">' +
+        ["lovera", "walder"].map((v) => '<button data-villa="' + v + '"' +
+          (d.villa === v ? ' class="on"' : "") + ">" + VILLAS[v].replace("Villa ", "") + "</button>").join("") +
+        "</div></div>";
+      h += '<div class="frow"><span class="flab">Partie</span><div class="seg">' +
+        Object.keys(PARTS).map((k) => '<button data-part="' + k + '"' +
+          (d.part === k ? ' class="on"' : "") + ">" + PARTS[k] + "</button>").join("") +
+        "</div></div>";
+    } else {
+      h += '<div class="frow"><span class="flab">Étage</span><div class="seg">' +
+        Object.keys(FLOORS).map((f) => '<button data-floor="' + f + '"' +
+          (d.floor === f ? ' class="on"' : "") + ">" + FLOORS[f] + "</button>").join("") +
+        "</div></div>";
+      h += '<div class="frow"><span class="flab">Espace</span>' +
+        '<select class="sel" data-space' + (d.floor ? "" : " disabled") + ">" +
+        (d.floor
+          ? '<option value="">Choisir un espace</option>' + SPACES[d.floor].map((x) =>
+              "<option" + (d.space === x ? " selected" : "") + ">" + x + "</option>").join("")
+          : "<option>Choisissez d'abord un étage</option>") +
+        "</select></div>";
+    }
+
+    h += '<div class="frow"><span class="flab">Description <em>facultatif</em></span>' +
+      '<textarea class="ta" data-desc placeholder="Une précision, si vous en avez une.">' +
+      esc(d.description) + "</textarea></div>";
+    h += '<p class="err" data-err hidden></p>';
+    h += '<div class="menu2">' + (edit ? '<button class="btn danger" data-kill>Supprimer</button>' : "") +
+      '<button class="btn quiet" data-cancel>Annuler</button>' +
+      '<button class="btn solid" data-ok' + (busy ? " disabled" : "") + ">" +
+      (busy || (edit ? "Enregistrer" : "Ajouter")) + "</button></div></div>";
+    dlg.innerHTML = h;
+
+    dlg.onclick = (e) => { if (e.target === dlg) close(); };
+    dlg.querySelector("[data-pick]").onclick = () => {
+      pick.onchange = () => {
+        const f = (pick.files || [])[0];
+        pick.value = "";
+        if (!f) return;
+        d.file = f;
+        d.preview = URL.createObjectURL(f);
+        paint();
       };
-      await up(thumbPath, thumb.blob);
-      await up(largePath, large.blob);
+      pick.click();
+    };
+    dlg.querySelectorAll("[data-sec]").forEach((el) => el.onclick = () => {
+      d.section = el.dataset.sec;
+      if (d.section === "exterieur") { d.floor = null; d.space = null; }
+      else { d.villa = null; d.part = null; }
+      paint();
+    });
+    dlg.querySelectorAll("[data-villa]").forEach((el) => el.onclick = () => { d.villa = el.dataset.villa; paint(); });
+    dlg.querySelectorAll("[data-part]").forEach((el) => el.onclick = () => { d.part = el.dataset.part; paint(); });
+    dlg.querySelectorAll("[data-floor]").forEach((el) => el.onclick = () => {
+      if (d.floor !== el.dataset.floor) d.space = null;
+      d.floor = el.dataset.floor;
+      paint();
+    });
+    const sp = dlg.querySelector("[data-space]");
+    if (sp) sp.onchange = () => { d.space = sp.value || null; };
+    const ta = dlg.querySelector("[data-desc]");
+    ta.oninput = () => { d.description = ta.value; };
+    dlg.querySelector("[data-cancel]").onclick = close;
+    const kill = dlg.querySelector("[data-kill]");
+    if (kill) kill.onclick = () => { close(); askDelete(p); };
+    dlg.querySelector("[data-ok]").onclick = submit;
+  };
 
-      const position = r.photos.length
-        ? Math.max(...r.photos.map((p) => p.position || 0)) + 1 : 0;
+  const fail = (m) => {
+    const e = dlg.querySelector("[data-err]");
+    if (!e) return;
+    e.hidden = false;
+    e.textContent = m;
+  };
 
-      const { data, error } = await sb.from("confignon_photos").insert({
-        id, room_id: r.id, thumb_path: thumbPath, large_path: largePath,
-        caption: "", position, width: large.w, height: large.h,
-      }).select().single();
-      if (error) throw error;
+  async function submit() {
+    if (!edit && !d.file) return fail("Choisissez une photo.");
+    if (!d.section) return fail("Choisissez une section.");
+    if (d.section === "exterieur") {
+      if (!d.villa) return fail("Choisissez une villa.");
+      if (!d.part) return fail("Choisissez une partie.");
+    } else {
+      if (!d.floor) return fail("Choisissez un étage.");
+      if (!d.space) return fail("Choisissez un espace.");
+    }
 
-      r.photos.push(data);
-      done++;
+    try {
+      let files = null;
+      if (d.file) {
+        paint("Compression…");
+        files = await upload(d.file, d.section, (s) => paint(s));
+      }
+      paint("Enregistrement…");
+
+      const row = {
+        section: d.section,
+        floor: d.section === "exterieur" ? null : d.floor,
+        space: d.section === "exterieur" ? null : d.space,
+        villa: d.section === "exterieur" ? d.villa : null,
+        part: d.section === "exterieur" ? d.part : null,
+        description: d.description.trim(),
+        updated_at: new Date().toISOString(),
+      };
+      if (files) Object.assign(row, files);
+
+      if (edit) {
+        const old = { thumb_path: p.thumb_path, large_path: p.large_path };
+        const { data, error } = await sb.from("confignon_images")
+          .update(row).eq("id", p.id).select().single();
+        if (error) throw error;
+        images[images.findIndex((x) => x.id === p.id)] = data;
+        if (files) sb.storage.from(BUCKET).remove([old.thumb_path, old.large_path]);
+      } else {
+        row.position = images.length ? Math.max(...images.map((x) => x.position || 0)) + 1 : 0;
+        const { data, error } = await sb.from("confignon_images")
+          .insert(row).select().single();
+        if (error) throw error;
+        images.push(data);
+      }
+
+      close();
+      if (row.section === "exterieur") go("exterieur", row.villa);
+      else go(row.section);
+      toast(edit ? "Photo modifiée" : "Photo ajoutée");
     } catch (e) {
-      failed.push(file.name + " — " + (e.message || "échec"));
+      paint();
+      fail(e.message || "Échec de l'envoi.");
     }
   }
-  return { done, failed };
+
+  paint();
 }
 
-picker.onchange = async () => {
-  const files = Array.from(picker.files || []);
-  picker.value = "";
-  if (!files.length) return;
+/* ---------------------------------------------------------------- clavier */
 
-  let r = pendingTarget;
-  pendingTarget = null;
-  try {
-    if (!r && isGallery()) r = await galleryRoom();
-  } catch (e) { return oops(e); }
-  if (!r) return;
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (full) closeFull();
+  else if (dlg) { dlg.remove(); dlg = null; }
+});
 
-  const progress = (n, total) => {
-    const zone = app.querySelector("#add-photos-2");
-    if (zone) {
-      zone.classList.add("busy");
-      zone.innerHTML = '<span class="plus">↑</span><span>Envoi ' + n + " sur " + total + "…</span>";
-    }
-    const btn = app.querySelector("#add-photos");
-    if (btn) btn.disabled = true;
-  };
+window.addEventListener("hashchange", () => { if (entered) route(); });
 
-  const { done, failed } = await uploadFiles(r, files, progress);
-  render();
-
-  if (failed.length) oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
-  else if (done) toast(done + " photo" + (done > 1 ? "s" : "") + " ajoutée" + (done > 1 ? "s" : ""));
-};
-
-/* ------------------------------------------------------ créer une pièce */
-
-/* Une seule fenêtre : on nomme la pièce et on dépose ses photos dans la
-   foulée. Rien n'est écrit tant qu'on n'a pas validé. */
-function openNewRoom() {
-  let files = [];
-
-  const box = document.createElement("div");
-  box.className = "modal";
-  box.innerHTML =
-    '<div class="modal-card" role="dialog" aria-label="Ajouter une pièce">' +
-      '<div class="mono">Ajouter une pièce</div>' +
-      '<input class="field" id="nr-name" placeholder="Salle de bain, entrée, dressing…" aria-label="Nom de la pièce">' +
-      '<button class="addzone" id="nr-add"><span class="plus">+</span><span>Ajouter des photos</span></button>' +
-      '<div class="thumbs" id="nr-thumbs"></div>' +
-      '<p class="msg" id="nr-msg" hidden></p>' +
-      '<div class="modal-menu">' +
-        '<button class="btn quiet" id="nr-cancel">Annuler</button>' +
-        '<button class="btn solid" id="nr-ok">Créer la pièce</button>' +
-      "</div>" +
-    "</div>" +
-    '<input type="file" id="nr-files" accept="image/*" multiple hidden>';
-  document.body.appendChild(box);
-
-  const name = box.querySelector("#nr-name");
-  const thumbs = box.querySelector("#nr-thumbs");
-  const msg = box.querySelector("#nr-msg");
-  const input = box.querySelector("#nr-files");
-  const ok = box.querySelector("#nr-ok");
-  name.focus();
-
-  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
-  document.addEventListener("keydown", onKey);
-  box.onclick = (e) => { if (e.target === box) close(); };
-
-  const paint = () => {
-    thumbs.innerHTML = files.map((f, i) =>
-      '<span class="thumb"><img src="' + URL.createObjectURL(f) + '" alt="">' +
-      '<button class="kill" data-drop="' + i + '" aria-label="Retirer">×</button></span>').join("");
-    thumbs.querySelectorAll("[data-drop]").forEach((el) =>
-      el.onclick = () => { files.splice(Number(el.dataset.drop), 1); paint(); });
-  };
-
-  box.querySelector("#nr-add").onclick = () => input.click();
-  input.onchange = () => {
-    files = files.concat(Array.from(input.files || []));
-    input.value = "";
-    paint();
-  };
-
-  box.querySelector("#nr-cancel").onclick = close;
-
-  ok.onclick = async () => {
-    const n = name.value.trim();
-    if (!n) {
-      msg.hidden = false;
-      msg.className = "msg err";
-      msg.textContent = "Donnez un nom à la pièce.";
-      return name.focus();
-    }
-    ok.disabled = true;
-    msg.hidden = false;
-    msg.className = "msg";
-    msg.textContent = "Création…";
-
-    const position = rooms.length ? Math.max(...rooms.map((r) => r.position || 0)) + 1 : 0;
-    const { data, error } = await sb.from("confignon_rooms")
-      .insert({ board, name: n, position }).select().single();
-    if (error) { ok.disabled = false; msg.className = "msg err"; msg.textContent = error.message; return; }
-
-    const r = { ...data, photos: [] };
-    rooms.push(r);
-
-    let failed = [];
-    if (files.length) {
-      const res = await uploadFiles(r, files, (i, t) => {
-        msg.textContent = "Envoi " + i + " sur " + t + "…";
-      });
-      failed = res.failed;
-    }
-    close();
-    render();
-    if (failed.length) oops(failed.length + " photo(s) non envoyée(s) : " + failed[0]);
-  };
-}
-
-/* ----------------------------------------------------------- plein écran */
-
-function lightbox(photo) {
-  if (!photo) return;
-  const box = document.createElement("div");
-  box.className = "lightbox";
-  box.innerHTML =
-    '<button class="x" aria-label="Fermer">×</button>' +
-    '<img src="' + esc(photoUrl(photo.large_path)) + '" alt="">' +
-    (photo.caption ? "<p>" + esc(photo.caption) + "</p>" : "");
-  const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
-  box.onclick = (e) => { if (e.target === box || e.target.classList.contains("x")) close(); };
-  document.addEventListener("keydown", onKey);
-  document.body.appendChild(box);
-}
-
-/* --------------------------------------------------- description du board */
-
-function renderDescription() {
-  const body = description ||
-    '<p class="vide">Rien pour l\'instant. Cliquez sur « Modifier » et décrivez la maison : ' +
-    "le nombre de pièces, ce que vous voulez dans chacune.</p>";
-
-  app.innerHTML =
-    '<div class="rhead"><button class="back" id="back" aria-label="Retour">←</button>' +
-    '<span class="rtitle">Description de la maison</span>' +
-    '<span class="mono">' + esc(BOARDS[board].split(" · ")[0]) + "</span>" +
-    '<span class="ml" style="display:flex;gap:8px;align-items:center">' +
-    (edit
-      ? '<button class="btn quiet" id="cancel-desc">Annuler</button>' +
-        '<button class="btn solid" id="save-desc">Sauver</button>'
-      : '<button class="btn" id="edit-desc">Modifier</button>') +
-    "</span></div>" +
-    (edit
-      ? '<div class="toolbar">' +
-        '<button data-cmd="bold" title="Gras" style="font-weight:500">G</button>' +
-        '<button data-cmd="italic" title="Italique" style="font-family:var(--serif);font-style:italic">I</button>' +
-        '<button data-cmd="h" title="Titre" style="font-size:11px;font-family:var(--mono)">Titre</button>' +
-        '<button data-cmd="ul" title="Liste à puces">•</button>' +
-        '<button data-cmd="ol" title="Liste numérotée" style="font-size:11px;font-family:var(--mono)">1.</button>' +
-        "</div>"
-      : "") +
-    '<div class="editor" id="editor"' + (edit ? ' contenteditable="true"' : "") + ">" + body + "</div>";
-
-  app.querySelector("#back").onclick = () => go(board);
-
-  const ed = app.querySelector("#edit-desc");
-  if (ed) ed.onclick = () => {
-    edit = true;
-    render();
-    const box = app.querySelector("#editor");
-    if (!description) box.innerHTML = "<h3>Entrée</h3><ul><li></li></ul>";
-    box.focus();
-  };
-
-  const cancel = app.querySelector("#cancel-desc");
-  if (cancel) cancel.onclick = () => { edit = false; render(); };
-
-  const save = app.querySelector("#save-desc");
-  if (save) save.onclick = async () => {
-    const html = app.querySelector("#editor").innerHTML;
-    const { error } = await sb.from("confignon_descriptions")
-      .upsert({ board, html, updated_at: new Date().toISOString() }, { onConflict: "board" });
-    if (error) return oops(error);
-    description = html;
-    edit = false;
-    render();
-  };
-
-  app.querySelectorAll("[data-cmd]").forEach((el) => {
-    el.onmousedown = (e) => {
-      e.preventDefault();
-      const map = {
-        bold: ["bold", null], italic: ["italic", null], h: ["formatBlock", "h3"],
-        ul: ["insertUnorderedList", null], ol: ["insertOrderedList", null],
-      };
-      const [cmd, arg] = map[el.dataset.cmd];
-      document.execCommand(cmd, false, arg);
-    };
-  });
-}
-
-/* ---------------------------------------------------------------- démarrage */
-
-window.addEventListener("hashchange", route);
-
-/* Si la session expire ou si quelqu'un se déconnecte ailleurs, on retombe
-   proprement sur la porte d'entrée plutôt que sur une page vide. */
 sb.auth.onAuthStateChange((event) => {
   if (event === "SIGNED_OUT" && entered) { entered = false; renderGate(); }
 });
@@ -836,5 +560,6 @@ sb.auth.onAuthStateChange((event) => {
 (async () => {
   const { data } = await sb.auth.getSession();
   entered = !!(data && data.session);
+  if (entered) await load();
   route();
 })();

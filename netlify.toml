@@ -1,0 +1,28 @@
+# Site statique : rien à construire, Netlify sert le dossier tel quel.
+[build]
+  publish = "."
+  command = ""
+
+# Les photos sont servies par Supabase ; ici on ne cache longtemps que
+# la couverture et les feuilles, qui changent rarement.
+[[headers]]
+  for = "/cover.jpg"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/*.css"
+  [headers.values]
+    Cache-Control = "public, max-age=3600"
+
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Cache-Control = "public, max-age=3600"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    X-Frame-Options = "SAMEORIGIN"
