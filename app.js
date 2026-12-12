@@ -383,12 +383,37 @@ const addBtn = () =>
 
 /* Le texte vient de notre propre éditeur, mais on le lave quand même :
    seules les balises de mise en forme survivent, aucun attribut. */
+const BLOCS = ["P", "DIV", "UL", "OL", "LI", "H1", "H2", "H3", "H4"];
+
 function laver(html) {
   const gardees = ["H1", "H2", "H3", "H4", "P", "UL", "OL", "LI",
-                   "B", "STRONG", "I", "EM", "U", "BR", "DIV"];
+                   "B", "STRONG", "I", "EM", "U", "BR"];
   const d = document.createElement("div");
   d.innerHTML = html || "";
   d.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach((el) => el.remove());
+
+  /* L'éditeur du navigateur fabrique parfois des structures impossibles :
+     une liste enfermée dans un titre, par exemple. Les puces héritent
+     alors du style du titre. On ressort la liste et on jette le titre
+     s'il ne lui restait rien. */
+  d.querySelectorAll("h1 ul, h2 ul, h3 ul, h4 ul, h1 ol, h2 ol, h3 ol, h4 ol")
+    .forEach((liste) => {
+      const titre = liste.closest("h1,h2,h3,h4");
+      if (!titre) return;
+      titre.parentNode.insertBefore(liste, titre.nextSibling);
+      if (!titre.textContent.trim()) titre.remove();
+    });
+
+  /* Un div qui ne contient que du texte est un paragraphe ; un div qui en
+     enveloppe d'autres ne sert à rien. */
+  d.querySelectorAll("div").forEach((v) => {
+    const enveloppe = [...v.children].some((c) => BLOCS.includes(c.tagName));
+    if (enveloppe) { v.replaceWith(...v.childNodes); return; }
+    const para = document.createElement("p");
+    para.innerHTML = v.innerHTML;
+    v.replaceWith(para);
+  });
+
   d.querySelectorAll("*").forEach((el) => {
     if (!gardees.includes(el.tagName)) {
       el.replaceWith(...el.childNodes);
@@ -396,12 +421,18 @@ function laver(html) {
     }
     [...el.attributes].forEach((a) => el.removeAttribute(a.name));
   });
+
+  // Les balises de style restées vides n'ont plus rien à habiller.
+  d.querySelectorAll("b,strong,i,em,u").forEach((el) => {
+    if (!el.textContent.trim() && !el.querySelector("br")) el.remove();
+  });
+
   return d.innerHTML.trim();
 }
 
 function renderBrief() {
   const v = view.villa;
-  const texte = briefs[v] || "";
+  const texte = laver(briefs[v] || "");
   let h = '<div class="brief"><div class="briefhead">' +
     '<span class="t">Brief · ' + esc(VILLAS[v].replace("Villa ", "")) + "</span>" +
     (briefEdit
