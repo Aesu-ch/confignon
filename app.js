@@ -51,6 +51,8 @@ let entered = false;
 let images = [];
 let briefs = { lovera: "", walder: "" };
 let briefEdit = false;
+let briefDraft = null;   // la frappe en cours, tant qu'elle n'est pas enregistrée
+let aRedessiner = false; // une relecture attend qu'on ait fini
 let loading = false;
 let view = { screen: "cover", board: null, villa: null, menu: false, open: null, filtre: null };
 let full = null, dlg = null, undoEl = null, undoTimer = null;
@@ -86,6 +88,18 @@ function toast(message, actionLabel, onAction) {
     actionLabel ? GRACE_MS : 4500);
 }
 
+/* Personne ne doit se faire redessiner l'écran sous les doigts : ni celui
+   qui écrit le brief, ni celui qui remplit la fenêtre d'ajout, ni celui qui
+   regarde une photo en grand. Les données arrivent quand même en silence,
+   et l'écran se met à jour dès qu'on a fini. */
+function occupe() {
+  return briefEdit || !!dlg || !!full || !!document.querySelector(".ask");
+}
+
+function reprendre() {
+  if (aRedessiner && !occupe()) { aRedessiner = false; render(); }
+}
+
 const oops = (e) => toast(typeof e === "string" ? e : (e?.message || "Échec."));
 
 /* -------------------------------------------------------------- navigation */
@@ -111,6 +125,7 @@ function route() {
   view.screen = w.board ? "board" : "cover";
   view.filtre = null;
   briefEdit = false;
+  briefDraft = null;
   render();
   refresh();
 }
@@ -187,7 +202,9 @@ async function refresh() {
       const avant = JSON.stringify(images.map((p) => p.id + p.description + p.floor + p.space + p.part));
       const apres = JSON.stringify(data.map((p) => p.id + p.description + p.floor + p.space + p.part));
       images = data;
-      if (avant !== apres) render();
+      if (avant !== apres) {
+        if (occupe()) aRedessiner = true; else render();
+      }
     }
     relecture = null;
   })();
@@ -206,7 +223,7 @@ function ecouter() {
         () => refresh())
     .on("postgres_changes",
         { event: "*", schema: "public", table: "confignon_briefs" },
-        () => { if (!briefEdit) refresh(); })
+        () => refresh())
     .subscribe();
 }
 
@@ -410,7 +427,7 @@ function renderBrief() {
       '<button data-cmd="clear" title="Texte normal" style="font-size:11px;font-family:var(--mono)">Txt</button>' +
       "</div>";
     h += '<div class="doc" id="brief-doc" contenteditable="true">' +
-      (texte || "<h2>Entrée</h2><ul><li></li></ul>") + "</div>";
+      (briefDraft !== null ? briefDraft : (texte || "<h2>Entrée</h2><ul><li></li></ul>")) + "</div>";
   } else {
     h += '<div class="doc">' + (texte ||
       '<p class="vide">Rien pour l\'instant. Cliquez sur « Modifier » et décrivez ' +
@@ -420,15 +437,19 @@ function renderBrief() {
 }
 
 function wireBrief() {
+  const box0 = app.querySelector("#brief-doc");
+  if (box0) box0.oninput = () => { briefDraft = box0.innerHTML; };
+
   const ed = app.querySelector("[data-brief-edit]");
   if (ed) ed.onclick = () => {
     briefEdit = true;
+    briefDraft = null;
     render();
     const box = app.querySelector("#brief-doc");
     if (box) box.focus();
   };
   const cancel = app.querySelector("[data-brief-cancel]");
-  if (cancel) cancel.onclick = () => { briefEdit = false; render(); };
+  if (cancel) cancel.onclick = () => { briefEdit = false; briefDraft = null; render(); };
 
   const save = app.querySelector("[data-brief-save]");
   if (save) save.onclick = async () => {
@@ -441,6 +462,7 @@ function wireBrief() {
     if (error) { save.textContent = "Enregistrer"; return oops(error); }
     briefs[view.villa] = html;
     briefEdit = false;
+    briefDraft = null;
     render();
     toast("Brief enregistré");
   };
@@ -485,7 +507,7 @@ function openFull(id) {
   document.body.appendChild(full);
 }
 
-function closeFull() { if (full) { full.remove(); full = null; } }
+function closeFull() { if (full) { full.remove(); full = null; } reprendre(); }
 
 /* Une question avant d'effacer, puis un sursis : la ligne part tout de suite
    mais les fichiers restent le temps du délai, si bien qu'« Annuler » remet
@@ -499,7 +521,7 @@ function askDelete(p) {
       (p.description.length > 70 ? "…" : "") + " »<br>" : "") + esc(label(p)) + "</p>" +
     '<div class="row"><button class="btn quiet" data-no>Annuler</button>' +
     '<button class="btn solid" data-yes>Supprimer</button></div></div>';
-  const close = () => box.remove();
+  const close = () => { box.remove(); reprendre(); };
   box.onclick = (e) => { if (e.target === box) close(); };
   box.querySelector("[data-no]").onclick = close;
   box.querySelector("[data-yes]").onclick = () => { close(); remove(p); };
@@ -605,7 +627,7 @@ function openDialog(opt) {
   dlg = document.createElement("div");
   dlg.className = "dlg";
   document.body.appendChild(dlg);
-  const close = () => { if (dlg) { dlg.remove(); dlg = null; } };
+  const close = () => { if (dlg) { dlg.remove(); dlg = null; } reprendre(); };
 
   const paint = (busy) => {
     const ext = d.section === "exterieur";
