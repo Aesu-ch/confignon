@@ -416,6 +416,7 @@ function renderBrief() {
       '<button data-cmd="h2" title="Titre 2" style="font-size:14px">H2</button>' +
       '<button data-cmd="h3" title="Titre 3" style="font-size:12.5px">H3</button>' +
       '<button data-cmd="h4" title="Titre 4" style="font-size:12px">H4</button>' +
+      '<button data-cmd="p" title="Paragraphe" style="font-family:var(--serif);font-size:14px">P</button>' +
       '<span class="sep"></span>' +
       '<button data-cmd="bold" title="Gras" style="font-weight:500">G</button>' +
       '<button data-cmd="italic" title="Italique" style="font-family:var(--serif);font-style:italic">I</button>' +
@@ -424,7 +425,7 @@ function renderBrief() {
       '<button data-cmd="ul" title="Liste à puces">•</button>' +
       '<button data-cmd="ol" title="Liste numérotée" style="font-size:11px;font-family:var(--mono)">1.</button>' +
       '<span class="sep"></span>' +
-      '<button data-cmd="clear" title="Texte normal" style="font-size:11px;font-family:var(--mono)">Txt</button>' +
+      '<button data-cmd="clear" title="Enlever la mise en forme" style="font-size:12px">Aa</button>' +
       "</div>";
     h += '<div class="doc" id="brief-doc" contenteditable="true">' +
       (briefDraft !== null ? briefDraft : (texte || "<h2>Entrée</h2><ul><li></li></ul>")) + "</div>";
@@ -473,13 +474,13 @@ function wireBrief() {
       const map = {
         h1: ["formatBlock", "h1"], h2: ["formatBlock", "h2"],
         h3: ["formatBlock", "h3"], h4: ["formatBlock", "h4"],
+        p: ["formatBlock", "p"],
         bold: ["bold", null], italic: ["italic", null], underline: ["underline", null],
         ul: ["insertUnorderedList", null], ol: ["insertOrderedList", null],
-        clear: ["formatBlock", "p"],
+        clear: ["removeFormat", null],
       };
       const [cmd, arg] = map[el.dataset.cmd];
       document.execCommand(cmd, false, arg);
-      if (el.dataset.cmd === "clear") document.execCommand("removeFormat");
     };
   });
 }
