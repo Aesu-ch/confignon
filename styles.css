@@ -32,7 +32,7 @@ img{display:block;max-width:100%}
 .cover{flex:1;background:#EDEBE6 url(cover.jpg) 40% center/cover no-repeat}
 @media (min-width:780px){.cover{background-position:center}}
 
-.menu{position:fixed;left:0;right:0;top:56px;bottom:0;background:var(--ground);z-index:19;overflow:auto;padding:16px 18px;padding-bottom:calc(48px + env(safe-area-inset-bottom))}
+.menu{position:fixed;left:0;right:0;top:56px;bottom:0;height:calc(100vh - 56px);height:calc(100dvh - 56px);height:calc(var(--vvh,100dvh) - 56px);background:var(--ground);z-index:19;overflow:auto;padding:16px 18px;padding-bottom:calc(48px + env(safe-area-inset-bottom))}
 .msec{border-top:1px solid var(--rule);padding:15px 0}
 .msec:first-child{border-top:0;padding-top:4px}
 .msec .lbl{display:flex;align-items:baseline;gap:10px;width:100%;font-size:21px;font-weight:300;letter-spacing:-.01em}
@@ -70,7 +70,7 @@ img{display:block;max-width:100%}
 }
 .empty{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);padding:22px 0;text-align:center}
 
-.full{position:fixed;inset:0;height:100dvh;background:rgba(18,17,15,.95);z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.full{position:fixed;left:0;right:0;top:0;bottom:0;height:100vh;height:100dvh;height:var(--vvh,100dvh);background:rgba(18,17,15,.95);z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
 .full img{max-width:100%;max-height:62vh;object-fit:contain}
 @media (min-width:780px){.full img{max-width:76%;max-height:70vh}}
 .full .lgd{font-family:var(--serif);font-size:14.5px;line-height:1.55;color:#EDEBE6;text-align:center;max-width:46ch}
@@ -80,7 +80,7 @@ img{display:block;max-width:100%}
 .facts .del{color:#C98E6F;border-color:rgba(201,142,111,.55)}
 .full .x{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:999px;border:1px solid rgba(237,235,230,.4);color:#EDEBE6;font-size:16px}
 
-.dlg{position:fixed;inset:0;background:rgba(24,23,20,.5);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.dlg{position:fixed;left:0;right:0;top:0;bottom:0;height:100vh;height:100dvh;height:var(--vvh,100dvh);background:rgba(24,23,20,.5);z-index:50;display:flex;align-items:flex-end;justify-content:center}
 @media (min-width:780px){.dlg{align-items:center}}
 /* La fenêtre se découpe en deux : le corps défile, la rangée de boutons
    reste posée en bas. Sur un téléphone, la barre d'outils du navigateur
@@ -112,7 +112,7 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 .btn.danger{color:var(--warn);border-color:var(--warn);margin-right:auto}
 .err{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--warn)}
 
-.ask{position:fixed;inset:0;background:rgba(24,23,20,.62);z-index:70;display:flex;align-items:center;justify-content:center;padding:22px}
+.ask{position:fixed;left:0;right:0;top:0;bottom:0;height:100vh;height:100dvh;height:var(--vvh,100dvh);background:rgba(24,23,20,.62);z-index:70;display:flex;align-items:center;justify-content:center;padding:22px}
 .askcard{background:var(--surface);border-radius:18px;padding:22px;max-height:84dvh;overflow:auto;width:320px;max-width:100%;display:flex;flex-direction:column;gap:11px;text-align:center}
 .askcard h4{font-size:17px;font-weight:400;margin:0}
 .askcard p{font-family:var(--serif);font-size:13.5px;line-height:1.6;color:var(--ink-2);margin:0}

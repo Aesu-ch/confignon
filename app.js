@@ -544,6 +544,27 @@ function openDialog(opt) {
   paint();
 }
 
+/* La hauteur réellement visible, mesurée plutôt que devinée.
+
+   Les unités CSS mentent sur téléphone : vh ignore la barre d'outils du
+   navigateur, dvh la suit mais pas le clavier. visualViewport, lui, donne
+   exactement ce que l'œil voit. On la publie en variable CSS, et les
+   fenêtres s'y accrochent — le bouton « Ajouter » reste atteignable, même
+   clavier ouvert. */
+function suivreEcran() {
+  const vv = window.visualViewport;
+  const poser = () => document.documentElement.style.setProperty(
+    "--vvh", Math.round(vv ? vv.height : window.innerHeight) + "px");
+  poser();
+  if (vv) {
+    vv.addEventListener("resize", poser);
+    vv.addEventListener("scroll", poser);
+  } else {
+    window.addEventListener("resize", poser);
+    window.addEventListener("orientationchange", poser);
+  }
+}
+
 /* ---------------------------------------------------------------- clavier */
 
 document.addEventListener("keydown", (e) => {
@@ -559,6 +580,7 @@ sb.auth.onAuthStateChange((event) => {
 });
 
 (async () => {
+  suivreEcran();
   const { data } = await sb.auth.getSession();
   entered = !!(data && data.session);
   if (entered) await load();
