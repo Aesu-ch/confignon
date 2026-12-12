@@ -163,3 +163,13 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 .toolbar button{min-width:34px;height:28px;border-radius:999px;color:var(--ink-2);font-size:13.5px}
 .toolbar button:hover{background:var(--surface-2);color:var(--ink)}
 .briefsaved{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin-top:16px}
+
+/* ------------------------------------------------------------- filtres */
+.chips{display:flex;gap:6px;overflow-x:auto;padding:13px 18px 2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+@media (min-width:780px){.chips{padding:18px 28px 2px;flex-wrap:wrap;overflow:visible}}
+.chip{font-size:12px;padding:6px 13px;border-radius:999px;border:1px solid var(--rule-2);color:var(--ink-2);background:transparent;white-space:nowrap;flex:none}
+.chip:hover{border-color:var(--ink-2)}
+.chip.on{background:var(--ink);border-color:var(--ink);color:var(--ground)}
+.chip b{font-weight:300;font-family:var(--mono);font-size:9.5px;margin-left:6px;color:var(--ink-3)}
+.chip.on b{color:var(--ground);opacity:.7}

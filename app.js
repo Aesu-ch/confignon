@@ -52,7 +52,7 @@ let images = [];
 let briefs = { lovera: "", walder: "" };
 let briefEdit = false;
 let loading = false;
-let view = { screen: "cover", board: null, villa: null, menu: false, open: null };
+let view = { screen: "cover", board: null, villa: null, menu: false, open: null, filtre: null };
 let full = null, dlg = null, undoEl = null, undoTimer = null;
 
 /* ------------------------------------------------------------------ outils */
@@ -109,6 +109,7 @@ function route() {
   view.board = w.board;
   view.villa = w.villa;
   view.screen = w.board ? "board" : "cover";
+  view.filtre = null;
   briefEdit = false;
   render();
   refresh();
@@ -237,21 +238,51 @@ function render() {
     if (loading) {
       h += '<p class="loading">Chargement…</p>';
     } else if (view.board === "exterieur") {
+      const duBoard = images.filter((p) =>
+        p.section === "exterieur" && p.villa === view.villa);
+      h += chipsHtml(compter(duBoard, (p) => PARTS[p.part]));
       Object.keys(PARTS).forEach((k) => {
-        h += section(PARTS[k], "", images.filter((p) =>
-          p.section === "exterieur" && p.villa === view.villa && p.part === k));
+        if (view.filtre && PARTS[k] !== view.filtre) return;
+        h += section(PARTS[k], "", duBoard.filter((p) => p.part === k));
       });
     } else {
+      const duBoard = images.filter((p) => p.section === view.board);
+      h += chipsHtml(compter(duBoard, (p) => p.space));
       Object.keys(FLOORS).forEach((f) => {
-        h += section(FLOORS[f], CODE[f], images.filter((p) =>
-          p.section === view.board && p.floor === f));
+        const liste = duBoard.filter((p) => p.floor === f &&
+          (!view.filtre || p.space === view.filtre));
+        if (view.filtre && !liste.length) return;
+        h += section(FLOORS[f], CODE[f], liste);
       });
+      if (view.filtre && !duBoard.some((p) => p.space === view.filtre)) {
+        h += '<p class="empty">aucune photo pour ce filtre</p>';
+      }
     }
     h += "</div>";
   }
   if (view.menu) h += menuHtml();
   app.innerHTML = h;
   wire();
+}
+
+
+/* Les filtres ne listent que ce qui existe : un espace sans photo n'a pas
+   de raison d'encombrer la barre. Filtrer traverse les étages — c'est ce
+   qu'on veut quand on cherche toutes les salles de bain d'un coup. */
+function chipsHtml(presentes) {
+  if (presentes.length < 2) return "";
+  const total = presentes.reduce((n, [, c]) => n + c, 0);
+  return '<div class="chips">' +
+    '<button class="chip' + (view.filtre ? "" : " on") + '" data-filtre="">Tout<b>' + total + "</b></button>" +
+    presentes.map(([nom, n]) =>
+      '<button class="chip' + (view.filtre === nom ? " on" : "") + '" data-filtre="' + esc(nom) + '">' +
+      esc(nom) + "<b>" + n + "</b></button>").join("") + "</div>";
+}
+
+function compter(liste, cle) {
+  const m = new Map();
+  liste.forEach((p) => { const k = cle(p); if (k) m.set(k, (m.get(k) || 0) + 1); });
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "fr"));
 }
 
 function section(title, code, list) {
@@ -320,6 +351,10 @@ function wire() {
   const at = app.querySelector("[data-add-top]");
   if (at) at.onclick = () => { view.menu = false; openDialog({ mode: "add" }); };
   wireBrief();
+  app.querySelectorAll("[data-filtre]").forEach((el) => el.onclick = () => {
+    view.filtre = el.dataset.filtre || null;
+    render();
+  });
   app.querySelectorAll("[data-full]").forEach((el) => el.onclick = () => openFull(el.dataset.full));
 }
 
