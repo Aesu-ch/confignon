@@ -399,7 +399,8 @@ function openDialog(opt) {
 
   const paint = (busy) => {
     const ext = d.section === "exterieur";
-    let h = '<div class="card"><span class="ttl">' + (edit ? "Modifier la photo" : "Ajouter une photo") + "</span>";
+    let h = '<div class="card"><div class="cardbody"><span class="ttl">' +
+      (edit ? "Modifier la photo" : "Ajouter une photo") + "</span>";
     h += '<button class="drop' + (d.preview ? " filled" : "") + '" data-pick>' +
       (d.preview
         ? '<img src="' + esc(d.preview) + '" alt=""><span class="swap">changer</span>'
@@ -436,7 +437,7 @@ function openDialog(opt) {
     h += '<div class="frow"><span class="flab">Description <em>facultatif</em></span>' +
       '<textarea class="ta" data-desc placeholder="Une précision, si vous en avez une.">' +
       esc(d.description) + "</textarea></div>";
-    h += '<p class="err" data-err hidden></p>';
+    h += '<p class="err" data-err hidden></p></div>';
     h += '<div class="menu2">' + (edit ? '<button class="btn danger" data-kill>Supprimer</button>' : "") +
       '<button class="btn quiet" data-cancel>Annuler</button>' +
       '<button class="btn solid" data-ok' + (busy ? " disabled" : "") + ">" +
