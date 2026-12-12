@@ -133,3 +133,33 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 
 .loading{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);text-align:center;padding:40px 0}
 .progress{font-family:var(--mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-2);text-align:center}
+
+/* ------------------------------------------------------- le bouton ajouter */
+.addbtn{margin-left:auto;width:34px;height:34px;border-radius:999px;border:1px solid var(--rule-2);display:flex;align-items:center;justify-content:center;font-size:20px;line-height:1;color:var(--ink);background:var(--surface);flex:none}
+.addbtn:hover{border-color:var(--ink-2)}
+.band .title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ------------------------------------------------------------------ brief */
+.brief{padding:22px 18px 70px}
+@media (min-width:780px){.brief{padding:30px 28px 90px;max-width:62ch;margin:0 auto}}
+.briefhead{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:11px;margin-bottom:6px}
+.briefhead .t{font-size:17px}
+@media (min-width:780px){.briefhead .t{font-size:19px}}
+.briefhead .btn{margin-left:auto}
+
+.doc{font-family:var(--serif);font-size:15.5px;line-height:1.8;color:var(--ink)}
+@media (min-width:780px){.doc{font-size:16px}}
+.doc h3{font-family:var(--sans);font-weight:400;font-size:14px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink);margin:26px 0 9px}
+.doc h3:first-child{margin-top:14px}
+.doc p{margin:0 0 14px}
+.doc ul,.doc ol{margin:0 0 16px;padding-left:20px}
+.doc li{margin-bottom:4px}
+.doc b,.doc strong{font-weight:500}
+.doc[contenteditable]{outline:none;border:1px solid var(--rule-2);border-radius:14px;background:var(--surface);padding:16px 18px;min-height:240px;margin-top:14px}
+.doc[contenteditable]:focus{border-color:var(--ink-2)}
+.doc .vide{color:var(--ink-3);font-style:italic;font-size:14.5px}
+
+.toolbar{display:flex;gap:4px;border:1px solid var(--rule);border-radius:999px;padding:5px;background:var(--surface);width:fit-content;margin-top:14px;position:sticky;top:64px;z-index:5}
+.toolbar button{min-width:34px;height:28px;border-radius:999px;color:var(--ink-2);font-size:13.5px}
+.toolbar button:hover{background:var(--surface-2);color:var(--ink)}
+.briefsaved{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin-top:16px}

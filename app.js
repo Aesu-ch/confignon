@@ -49,6 +49,8 @@ const pick = document.getElementById("pick");
 
 let entered = false;
 let images = [];
+let briefs = { lovera: "", walder: "" };
+let briefEdit = false;
 let loading = false;
 let view = { screen: "cover", board: null, villa: null, menu: false, open: null };
 let full = null, dlg = null, undoEl = null, undoTimer = null;
@@ -90,6 +92,7 @@ const oops = (e) => toast(typeof e === "string" ? e : (e?.message || "Échec."))
 
 function readHash() {
   const p = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (p[0] === "brief") return { board: "brief", villa: VILLAS[p[1]] ? p[1] : "lovera" };
   if (p[0] === "exterieur") return { board: "exterieur", villa: VILLAS[p[1]] ? p[1] : "lovera" };
   if (VILLAS[p[0]]) return { board: p[0], villa: null };
   return { board: null, villa: null };
@@ -106,6 +109,7 @@ function route() {
   view.board = w.board;
   view.villa = w.villa;
   view.screen = w.board ? "board" : "cover";
+  briefEdit = false;
   render();
   refresh();
 }
@@ -157,6 +161,12 @@ async function load() {
   loading = false;
   if (error) { images = []; return oops(error); }
   images = data || [];
+  await loadBriefs();
+}
+
+async function loadBriefs() {
+  const { data } = await sb.from("confignon_briefs").select("villa,html");
+  (data || []).forEach((b) => { briefs[b.villa] = b.html || ""; });
 }
 
 /* Relecture silencieuse : on ne vide pas l'écran, on le remplace une fois
@@ -171,6 +181,7 @@ async function refresh() {
       .select("id,section,floor,space,villa,part,description,thumb_path,large_path,width,height,position,created_at")
       .order("position", { ascending: true })
       .order("created_at", { ascending: true });
+    await loadBriefs();
     if (!error && data) {
       const avant = JSON.stringify(images.map((p) => p.id + p.description + p.floor + p.space + p.part));
       const apres = JSON.stringify(data.map((p) => p.id + p.description + p.floor + p.space + p.part));
@@ -188,10 +199,13 @@ function ecouter() {
     if (!document.hidden) refresh();
   });
   window.addEventListener("focus", refresh);
-  sb.channel("confignon-images")
+  sb.channel("confignon-live")
     .on("postgres_changes",
         { event: "*", schema: "public", table: "confignon_images" },
         () => refresh())
+    .on("postgres_changes",
+        { event: "*", schema: "public", table: "confignon_briefs" },
+        () => { if (!briefEdit) refresh(); })
     .subscribe();
 }
 
@@ -202,14 +216,23 @@ function render() {
 
   let h = "";
   if (view.screen === "cover") {
-    h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button></div>';
+    h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button>' +
+      '<span class="title"></span>' + addBtn() + "</div>";
     h += '<div class="cover"></div>';
   } else {
-    const title = view.board === "exterieur"
-      ? "Extérieur · " + VILLAS[view.villa].replace("Villa ", "")
-      : VILLAS[view.board];
+    const title = view.board === "brief"
+      ? "Brief · " + VILLAS[view.villa].replace("Villa ", "")
+      : view.board === "exterieur"
+        ? "Extérieur · " + VILLAS[view.villa].replace("Villa ", "")
+        : VILLAS[view.board];
     h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button>' +
-      '<span class="title">' + esc(title) + "</span></div>";
+      '<span class="title">' + esc(title) + "</span>" + addBtn() + "</div>";
+    if (view.board === "brief") {
+      h += renderBrief();
+      app.innerHTML = h + (view.menu ? menuHtml() : "");
+      wire();
+      return;
+    }
     h += '<div class="body">';
     if (loading) {
       h += '<p class="loading">Chargement…</p>';
@@ -252,6 +275,13 @@ function tile(p) {
 function menuHtml() {
   const chev = (o) => "<s>" + (o ? "▴" : "▾") + "</s>";
   let h = '<div class="menu"><nav>';
+  h += '<div class="msec"><button class="lbl" data-sec="brief">Brief' + chev(view.open === "brief") + "</button>";
+  if (view.open === "brief") {
+    h += '<div class="floors">' + ["lovera", "walder"].map((v) =>
+      '<button data-go="brief" data-villa="' + v + '">' +
+      VILLAS[v].replace("Villa ", "") + "</button>").join("") + "</div>";
+  }
+  h += "</div>";
   h += '<div class="msec"><button class="lbl" data-sec="exterieur">Extérieur' + chev(view.open === "exterieur") + "</button>";
   if (view.open === "exterieur") {
     h += '<div class="sub2">';
@@ -287,7 +317,104 @@ function wire() {
     go(el.dataset.go, el.dataset.villa || null));
   const a = app.querySelector("[data-add]");
   if (a) a.onclick = () => { view.menu = false; render(); openDialog({ mode: "add" }); };
+  const at = app.querySelector("[data-add-top]");
+  if (at) at.onclick = () => { view.menu = false; openDialog({ mode: "add" }); };
+  wireBrief();
   app.querySelectorAll("[data-full]").forEach((el) => el.onclick = () => openFull(el.dataset.full));
+}
+
+
+const addBtn = () =>
+  '<button class="addbtn" data-add-top aria-label="Ajouter une photo">+</button>';
+
+/* ------------------------------------------------------------------ brief */
+
+/* Le texte vient de notre propre éditeur, mais on le lave quand même :
+   seules les balises de mise en forme survivent, aucun attribut. */
+function laver(html) {
+  const gardees = ["H3", "P", "UL", "OL", "LI", "B", "STRONG", "I", "EM", "BR", "DIV"];
+  const d = document.createElement("div");
+  d.innerHTML = html || "";
+  d.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach((el) => el.remove());
+  d.querySelectorAll("*").forEach((el) => {
+    if (!gardees.includes(el.tagName)) {
+      el.replaceWith(...el.childNodes);
+      return;
+    }
+    [...el.attributes].forEach((a) => el.removeAttribute(a.name));
+  });
+  return d.innerHTML.trim();
+}
+
+function renderBrief() {
+  const v = view.villa;
+  const texte = briefs[v] || "";
+  let h = '<div class="brief"><div class="briefhead">' +
+    '<span class="t">Brief · ' + esc(VILLAS[v].replace("Villa ", "")) + "</span>" +
+    (briefEdit
+      ? '<span class="btn quiet" data-brief-cancel>Annuler</span>' +
+        '<span class="btn solid" data-brief-save>Enregistrer</span>'
+      : '<span class="btn" data-brief-edit>Modifier</span>') +
+    "</div>";
+
+  if (briefEdit) {
+    h += '<div class="toolbar">' +
+      '<button data-cmd="bold" title="Gras" style="font-weight:500">G</button>' +
+      '<button data-cmd="italic" title="Italique" style="font-family:var(--serif);font-style:italic">I</button>' +
+      '<button data-cmd="h" title="Titre" style="font-size:11px;font-family:var(--mono)">TITRE</button>' +
+      '<button data-cmd="ul" title="Liste à puces">•</button>' +
+      '<button data-cmd="ol" title="Liste numérotée" style="font-size:11px;font-family:var(--mono)">1.</button>' +
+      '<button data-cmd="clear" title="Enlever la mise en forme" style="font-size:11px;font-family:var(--mono)">T</button>' +
+      "</div>";
+    h += '<div class="doc" id="brief-doc" contenteditable="true">' +
+      (texte || "<h3>Entrée</h3><ul><li></li></ul>") + "</div>";
+  } else {
+    h += '<div class="doc">' + (texte ||
+      '<p class="vide">Rien pour l\'instant. Cliquez sur « Modifier » et décrivez ' +
+      "la maison : les pièces, l'ambiance, ce qui compte et ce dont vous ne voulez pas.</p>") + "</div>";
+  }
+  return h + "</div>";
+}
+
+function wireBrief() {
+  const ed = app.querySelector("[data-brief-edit]");
+  if (ed) ed.onclick = () => {
+    briefEdit = true;
+    render();
+    const box = app.querySelector("#brief-doc");
+    if (box) box.focus();
+  };
+  const cancel = app.querySelector("[data-brief-cancel]");
+  if (cancel) cancel.onclick = () => { briefEdit = false; render(); };
+
+  const save = app.querySelector("[data-brief-save]");
+  if (save) save.onclick = async () => {
+    const box = app.querySelector("#brief-doc");
+    const html = laver(box.innerHTML);
+    save.textContent = "Un instant…";
+    const { error } = await sb.from("confignon_briefs")
+      .upsert({ villa: view.villa, html, updated_at: new Date().toISOString() },
+              { onConflict: "villa" });
+    if (error) { save.textContent = "Enregistrer"; return oops(error); }
+    briefs[view.villa] = html;
+    briefEdit = false;
+    render();
+    toast("Brief enregistré");
+  };
+
+  app.querySelectorAll("[data-cmd]").forEach((el) => {
+    el.onmousedown = (e) => {
+      e.preventDefault();
+      const map = {
+        bold: ["bold", null], italic: ["italic", null], h: ["formatBlock", "h3"],
+        ul: ["insertUnorderedList", null], ol: ["insertOrderedList", null],
+        clear: ["formatBlock", "p"],
+      };
+      const [cmd, arg] = map[el.dataset.cmd];
+      document.execCommand(cmd, false, arg);
+      if (el.dataset.cmd === "clear") document.execCommand("removeFormat");
+    };
+  });
 }
 
 /* ----------------------------------------------------------- plein écran */
