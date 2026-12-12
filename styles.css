@@ -141,7 +141,7 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 
 /* ------------------------------------------------------------------ brief */
 .brief{padding:22px 18px 70px}
-@media (min-width:780px){.brief{padding:30px 28px 90px;max-width:62ch;margin:0 auto}}
+@media (min-width:780px){.brief{padding:30px 28px 90px;width:100%;max-width:860px;margin:0 auto}}
 .briefhead{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:11px;margin-bottom:6px}
 .briefhead .t{font-size:17px}
 @media (min-width:780px){.briefhead .t{font-size:19px}}
@@ -149,18 +149,24 @@ select.sel:focus,textarea.ta:focus{outline:none;border-color:var(--ink-2)}
 
 .doc{font-family:var(--serif);font-size:15.5px;line-height:1.8;color:var(--ink)}
 @media (min-width:780px){.doc{font-size:16px}}
-.doc h3{font-family:var(--sans);font-weight:400;font-size:14px;letter-spacing:.07em;text-transform:uppercase;color:var(--ink);margin:26px 0 9px}
-.doc h3:first-child{margin-top:14px}
+.doc h1,.doc h2,.doc h3,.doc h4{color:var(--ink)}
+.doc h1{font-family:var(--sans);font-weight:300;font-size:26px;letter-spacing:-.015em;line-height:1.2;margin:30px 0 12px}
+.doc h2{font-family:var(--sans);font-weight:400;font-size:20px;letter-spacing:-.01em;line-height:1.25;margin:28px 0 10px}
+.doc h3{font-family:var(--sans);font-weight:400;font-size:14px;letter-spacing:.09em;text-transform:uppercase;margin:26px 0 9px}
+.doc h4{font-family:var(--serif);font-style:italic;font-weight:400;font-size:17px;margin:22px 0 8px}
+.doc h1:first-child,.doc h2:first-child,.doc h3:first-child,.doc h4:first-child{margin-top:14px}
+.doc u{text-decoration:underline;text-underline-offset:2px}
 .doc p{margin:0 0 14px}
 .doc ul,.doc ol{margin:0 0 16px;padding-left:20px}
 .doc li{margin-bottom:4px}
 .doc b,.doc strong{font-weight:500}
-.doc[contenteditable]{outline:none;border:1px solid var(--rule-2);border-radius:14px;background:var(--surface);padding:16px 18px;min-height:240px;margin-top:14px}
+.doc[contenteditable]{outline:none;border:1px solid var(--rule-2);border-radius:14px;background:var(--surface);padding:20px 22px;min-height:60vh;margin-top:14px}
 .doc[contenteditable]:focus{border-color:var(--ink-2)}
 .doc .vide{color:var(--ink-3);font-style:italic;font-size:14.5px}
 
-.toolbar{display:flex;gap:4px;border:1px solid var(--rule);border-radius:999px;padding:5px;background:var(--surface);width:fit-content;margin-top:14px;position:sticky;top:64px;z-index:5}
-.toolbar button{min-width:34px;height:28px;border-radius:999px;color:var(--ink-2);font-size:13.5px}
+.toolbar{display:flex;flex-wrap:wrap;gap:3px;border:1px solid var(--rule);border-radius:16px;padding:6px;background:var(--surface);margin-top:14px;position:sticky;top:62px;z-index:5}
+.toolbar .sep{width:1px;align-self:stretch;background:var(--rule);margin:3px 4px}
+.toolbar button{min-width:32px;height:30px;padding:0 8px;border-radius:10px;color:var(--ink-2);font-size:13.5px}
 .toolbar button:hover{background:var(--surface-2);color:var(--ink)}
 .briefsaved{font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--ink-3);margin-top:16px}
 

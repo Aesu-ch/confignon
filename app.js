@@ -367,7 +367,8 @@ const addBtn = () =>
 /* Le texte vient de notre propre éditeur, mais on le lave quand même :
    seules les balises de mise en forme survivent, aucun attribut. */
 function laver(html) {
-  const gardees = ["H3", "P", "UL", "OL", "LI", "B", "STRONG", "I", "EM", "BR", "DIV"];
+  const gardees = ["H1", "H2", "H3", "H4", "P", "UL", "OL", "LI",
+                   "B", "STRONG", "I", "EM", "U", "BR", "DIV"];
   const d = document.createElement("div");
   d.innerHTML = html || "";
   d.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach((el) => el.remove());
@@ -394,15 +395,22 @@ function renderBrief() {
 
   if (briefEdit) {
     h += '<div class="toolbar">' +
+      '<button data-cmd="h1" title="Titre 1" style="font-size:15px">H1</button>' +
+      '<button data-cmd="h2" title="Titre 2" style="font-size:14px">H2</button>' +
+      '<button data-cmd="h3" title="Titre 3" style="font-size:12.5px">H3</button>' +
+      '<button data-cmd="h4" title="Titre 4" style="font-size:12px">H4</button>' +
+      '<span class="sep"></span>' +
       '<button data-cmd="bold" title="Gras" style="font-weight:500">G</button>' +
       '<button data-cmd="italic" title="Italique" style="font-family:var(--serif);font-style:italic">I</button>' +
-      '<button data-cmd="h" title="Titre" style="font-size:11px;font-family:var(--mono)">TITRE</button>' +
+      '<button data-cmd="underline" title="Souligné" style="text-decoration:underline">S</button>' +
+      '<span class="sep"></span>' +
       '<button data-cmd="ul" title="Liste à puces">•</button>' +
       '<button data-cmd="ol" title="Liste numérotée" style="font-size:11px;font-family:var(--mono)">1.</button>' +
-      '<button data-cmd="clear" title="Enlever la mise en forme" style="font-size:11px;font-family:var(--mono)">T</button>' +
+      '<span class="sep"></span>' +
+      '<button data-cmd="clear" title="Texte normal" style="font-size:11px;font-family:var(--mono)">Txt</button>' +
       "</div>";
     h += '<div class="doc" id="brief-doc" contenteditable="true">' +
-      (texte || "<h3>Entrée</h3><ul><li></li></ul>") + "</div>";
+      (texte || "<h2>Entrée</h2><ul><li></li></ul>") + "</div>";
   } else {
     h += '<div class="doc">' + (texte ||
       '<p class="vide">Rien pour l\'instant. Cliquez sur « Modifier » et décrivez ' +
@@ -441,7 +449,9 @@ function wireBrief() {
     el.onmousedown = (e) => {
       e.preventDefault();
       const map = {
-        bold: ["bold", null], italic: ["italic", null], h: ["formatBlock", "h3"],
+        h1: ["formatBlock", "h1"], h2: ["formatBlock", "h2"],
+        h3: ["formatBlock", "h3"], h4: ["formatBlock", "h4"],
+        bold: ["bold", null], italic: ["italic", null], underline: ["underline", null],
         ul: ["insertUnorderedList", null], ol: ["insertOrderedList", null],
         clear: ["formatBlock", "p"],
       };
