@@ -14,8 +14,12 @@ Une photo porte elle-même son classement, il n'y a rien à créer :
 | | Intérieur | Extérieur |
 |---|---|---|
 | Niveau 1 | Villa Lovera ou Walder | Extérieur |
-| Niveau 2 | étage : sous-sol, rez-de-chaussée, premier | villa : Lovera ou Walder |
-| Niveau 3 | espace, choisi dans une liste figée | partie : façade, garage, jardin, terrasse |
+| Niveau 2 | étage : sous-sol, rez-de-chaussée, premier | partie : façade, garage, jardin, terrasse |
+| Niveau 3 | espace, choisi dans une liste figée | — |
+
+L'extérieur est **commun aux deux villas** : un seul mood board, toutes les
+photos ensemble, puisque les deux façades doivent s'accorder. Il a aussi son
+propre brief, à côté de celui de chaque villa.
 
 Les listes d'espaces sont dans `app.js`, constante `SPACES`. L'étage conditionne
 la liste : tant qu'il n'est pas choisi, on ne peut pas choisir d'espace.

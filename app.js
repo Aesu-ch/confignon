@@ -21,6 +21,7 @@ const BUCKET       = "confignon-photos";
 const ACCOUNT = "maison@confignon.ch";
 
 const VILLAS = { lovera: "Villa Lovera", walder: "Villa Walder" };
+const BRIEFS = { lovera: "Lovera", walder: "Walder", exterieur: "Extérieur" };
 const FLOORS = { ss: "Sous-sol", rez: "Rez-de-chaussée", et1: "Premier étage" };
 const CODE   = { ss: "—1", rez: "0", et1: "+1" };
 const PARTS  = { facade: "Façade", garage: "Garage", jardin: "Jardin", terrasse: "Terrasse" };
@@ -49,7 +50,7 @@ const pick = document.getElementById("pick");
 
 let entered = false;
 let images = [];
-let briefs = { lovera: "", walder: "" };
+let briefs = { lovera: "", walder: "", exterieur: "" };
 let briefEdit = false;
 let briefDraft = null;   // la frappe en cours, tant qu'elle n'est pas enregistrée
 let aRedessiner = false; // une relecture attend qu'on ait fini
@@ -66,7 +67,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
 const url = (path) => `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
 
 const label = (p) => p.section === "exterieur"
-  ? "Extérieur · " + VILLAS[p.villa].replace("Villa ", "") + " · " + PARTS[p.part]
+  ? "Extérieur · " + PARTS[p.part]
   : VILLAS[p.section] + " · " + FLOORS[p.floor] + " · " + p.space;
 
 function toast(message, actionLabel, onAction) {
@@ -106,8 +107,8 @@ const oops = (e) => toast(typeof e === "string" ? e : (e?.message || "Échec."))
 
 function readHash() {
   const p = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (p[0] === "brief") return { board: "brief", villa: VILLAS[p[1]] ? p[1] : "lovera" };
-  if (p[0] === "exterieur") return { board: "exterieur", villa: VILLAS[p[1]] ? p[1] : "lovera" };
+  if (p[0] === "brief") return { board: "brief", villa: BRIEFS[p[1]] ? p[1] : "lovera" };
+  if (p[0] === "exterieur") return { board: "exterieur", villa: null };
   if (VILLAS[p[0]]) return { board: p[0], villa: null };
   return { board: null, villa: null };
 }
@@ -239,9 +240,9 @@ function render() {
     h += '<div class="cover"></div>';
   } else {
     const title = view.board === "brief"
-      ? "Brief · " + VILLAS[view.villa].replace("Villa ", "")
+      ? "Brief · " + BRIEFS[view.villa]
       : view.board === "exterieur"
-        ? "Extérieur · " + VILLAS[view.villa].replace("Villa ", "")
+        ? "Extérieur · mood board"
         : VILLAS[view.board];
     h += '<div class="band"><button class="burger" data-menu aria-label="Menu"><i></i><i></i><i></i></button>' +
       '<span class="title">' + esc(title) + "</span>" + addBtn() + "</div>";
@@ -255,8 +256,7 @@ function render() {
     if (loading) {
       h += '<p class="loading">Chargement…</p>';
     } else if (view.board === "exterieur") {
-      const duBoard = images.filter((p) =>
-        p.section === "exterieur" && p.villa === view.villa);
+      const duBoard = images.filter((p) => p.section === "exterieur");
       h += chipsHtml(compter(duBoard, (p) => PARTS[p.part]));
       Object.keys(PARTS).forEach((k) => {
         if (view.filtre && PARTS[k] !== view.filtre) return;
@@ -332,14 +332,10 @@ function menuHtml() {
   h += "</div>";
   h += '<div class="msec"><button class="lbl" data-sec="exterieur">Extérieur' + chev(view.open === "exterieur") + "</button>";
   if (view.open === "exterieur") {
-    h += '<div class="sub2">';
-    ["lovera", "walder"].forEach((v) => {
-      h += '<div><span class="vname">' + VILLAS[v].replace("Villa ", "") + "</span>" +
-        '<div class="sub3">' + Object.keys(PARTS).map((k) =>
-          '<button data-go="exterieur" data-villa="' + v + '">' + PARTS[k] + "</button>").join("") +
-        "</div></div>";
-    });
-    h += "</div>";
+    h += '<div class="floors">' +
+      '<button data-go="brief" data-villa="exterieur">Brief</button>' +
+      '<button data-go="exterieur">Mood board</button>' +
+      "</div>";
   }
   h += "</div>";
   ["walder", "lovera"].forEach((v) => {
@@ -434,7 +430,7 @@ function renderBrief() {
   const v = view.villa;
   const texte = laver(briefs[v] || "");
   let h = '<div class="brief"><div class="briefhead">' +
-    '<span class="t">Brief · ' + esc(VILLAS[v].replace("Villa ", "")) + "</span>" +
+    '<span class="t">Brief · ' + esc(BRIEFS[v] || "") + "</span>" +
     (briefEdit
       ? '<span class="btn quiet" data-brief-cancel>Annuler</span>' +
         '<span class="btn solid" data-brief-save>Enregistrer</span>'
@@ -676,10 +672,6 @@ function openDialog(opt) {
       "</div></div>";
 
     if (ext) {
-      h += '<div class="frow"><span class="flab">Villa</span><div class="seg">' +
-        ["lovera", "walder"].map((v) => '<button data-villa="' + v + '"' +
-          (d.villa === v ? ' class="on"' : "") + ">" + VILLAS[v].replace("Villa ", "") + "</button>").join("") +
-        "</div></div>";
       h += '<div class="frow"><span class="flab">Partie</span><div class="seg">' +
         Object.keys(PARTS).map((k) => '<button data-part="' + k + '"' +
           (d.part === k ? ' class="on"' : "") + ">" + PARTS[k] + "</button>").join("") +
@@ -754,7 +746,6 @@ function openDialog(opt) {
     if (!edit && !d.file) return fail("Choisissez une photo.");
     if (!d.section) return fail("Choisissez une section.");
     if (d.section === "exterieur") {
-      if (!d.villa) return fail("Choisissez une villa.");
       if (!d.part) return fail("Choisissez une partie.");
     } else {
       if (!d.floor) return fail("Choisissez un étage.");
@@ -773,7 +764,7 @@ function openDialog(opt) {
         section: d.section,
         floor: d.section === "exterieur" ? null : d.floor,
         space: d.section === "exterieur" ? null : d.space,
-        villa: d.section === "exterieur" ? d.villa : null,
+        villa: null,
         part: d.section === "exterieur" ? d.part : null,
         description: d.description.trim(),
         updated_at: new Date().toISOString(),
@@ -796,7 +787,7 @@ function openDialog(opt) {
       }
 
       close();
-      if (row.section === "exterieur") go("exterieur", row.villa);
+      if (row.section === "exterieur") go("exterieur");
       else go(row.section);
       toast(edit ? "Photo modifiée" : "Photo ajoutée");
     } catch (e) {
