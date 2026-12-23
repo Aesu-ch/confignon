@@ -426,6 +426,129 @@ function laver(html) {
   return d.innerHTML.trim();
 }
 
+/* ------------------------------------------------------------- le collage */
+
+/* Coller depuis Word, Docs ou Notes dépose un balisage etranger que le
+   navigateur insere tel quel. On le reconstruit nous-memes, bloc par bloc et
+   dans l'ordre, pour ne garder que ce que le brief sait afficher : titres,
+   paragraphes, listes, et le gras / italique / souligne a l'interieur. */
+
+const INLINE_OK = ["B", "STRONG", "I", "EM", "U", "BR"];
+
+function interieur(el) {
+  const frag = document.createElement("div");
+  frag.innerHTML = el.innerHTML;
+  frag.querySelectorAll("*").forEach((n) => {
+    if (!INLINE_OK.includes(n.tagName)) { n.replaceWith(...n.childNodes); return; }
+    [...n.attributes].forEach((a) => n.removeAttribute(a.name));
+  });
+  return frag.innerHTML.replace(/\s+/g, " ").trim();
+}
+
+function reconstruire(html) {
+  const src = document.createElement("div");
+  src.innerHTML = html;
+  src.querySelectorAll("script,style,meta,link,title,head").forEach((e) => e.remove());
+
+  const sortie = document.createElement("div");
+  const poser = (tag, el) => {
+    const n = document.createElement(tag);
+    n.innerHTML = interieur(el);
+    if (n.textContent.trim()) sortie.appendChild(n);
+  };
+
+  const parcourir = (noeud) => {
+    noeud.childNodes.forEach((enfant) => {
+      if (enfant.nodeType === 3) {
+        const t = enfant.textContent.replace(/\s+/g, " ").trim();
+        if (t) { const p = document.createElement("p"); p.textContent = t; sortie.appendChild(p); }
+        return;
+      }
+      if (enfant.nodeType !== 1) return;
+      const tag = enfant.tagName;
+
+      if (/^H[1-6]$/.test(tag)) {
+        poser(tag === "H5" || tag === "H6" ? "h4" : tag.toLowerCase(), enfant);
+        return;
+      }
+
+      if (tag === "UL" || tag === "OL") {
+        const liste = document.createElement(tag.toLowerCase());
+        /* Les listes imbriquees sont aplaties sur un seul niveau, mais
+           gardent leur place dans l'ordre du texte. */
+        enfant.querySelectorAll("li").forEach((li) => {
+          const copie = li.cloneNode(true);
+          copie.querySelectorAll("ul,ol").forEach((n) => n.remove());
+          const item = document.createElement("li");
+          item.innerHTML = interieur(copie);
+          if (item.textContent.trim()) liste.appendChild(item);
+        });
+        if (liste.children.length) sortie.appendChild(liste);
+        return;
+      }
+
+      if (["TABLE", "TBODY", "THEAD", "TR", "SECTION", "ARTICLE", "MAIN", "BODY", "HTML"].includes(tag)) {
+        parcourir(enfant);
+        return;
+      }
+      if (tag === "TD" || tag === "TH") { poser("p", enfant); return; }
+      if (tag === "BR" || tag === "HR") return;
+
+      if (["P", "DIV", "BLOCKQUOTE", "PRE", "FIGURE"].includes(tag)) {
+        if (enfant.querySelector("p,div,ul,ol,h1,h2,h3,h4,h5,h6,table,li")) parcourir(enfant);
+        else poser("p", enfant);
+        return;
+      }
+
+      /* Docs et Word enveloppent parfois tout le document dans une balise
+         de style. On descend dedans plutot que d'aplatir la page entiere. */
+      if (enfant.querySelector("p,div,ul,ol,h1,h2,h3,h4,h5,h6,table,li")) {
+        parcourir(enfant);
+        return;
+      }
+      if (enfant.textContent.trim()) poser("p", enfant);
+    });
+  };
+
+  parcourir(src);
+  return sortie.innerHTML;
+}
+
+/* Du texte brut : une ligne qui commence par un tiret, une puce ou un numero
+   devient un element de liste, le reste devient un paragraphe. */
+function texteVersBlocs(texte) {
+  const lignes = String(texte || "").replace(/\r/g, "").split("\n");
+  const sortie = document.createElement("div");
+  let liste = null;
+
+  lignes.forEach((brute) => {
+    const ligne = brute.trim();
+    if (!ligne) { liste = null; return; }
+
+    const puce = ligne.match(/^[-–—*•·]\s+(.*)$/);
+    const numero = ligne.match(/^(\d+)[.)]\s+(.*)$/);
+
+    if (puce || numero) {
+      const tag = puce ? "ul" : "ol";
+      if (!liste || liste.tagName.toLowerCase() !== tag) {
+        liste = document.createElement(tag);
+        sortie.appendChild(liste);
+      }
+      const item = document.createElement("li");
+      item.textContent = puce ? puce[1] : numero[2];
+      liste.appendChild(item);
+      return;
+    }
+
+    liste = null;
+    const p = document.createElement("p");
+    p.textContent = ligne;
+    sortie.appendChild(p);
+  });
+
+  return sortie.innerHTML;
+}
+
 function renderBrief() {
   const v = view.villa;
   const texte = laver(briefs[v] || "");
@@ -466,7 +589,19 @@ function renderBrief() {
 
 function wireBrief() {
   const box0 = app.querySelector("#brief-doc");
-  if (box0) box0.oninput = () => { briefDraft = box0.innerHTML; };
+  if (box0) {
+    box0.oninput = () => { briefDraft = box0.innerHTML; };
+    box0.onpaste = (e) => {
+      e.preventDefault();
+      const presse = e.clipboardData;
+      if (!presse) return;
+      const html = presse.getData("text/html");
+      const brut = presse.getData("text/plain");
+      const propre = html ? laver(reconstruire(html)) : texteVersBlocs(brut);
+      document.execCommand("insertHTML", false, propre || "");
+      briefDraft = box0.innerHTML;
+    };
+  }
 
   const ed = app.querySelector("[data-brief-edit]");
   if (ed) ed.onclick = () => {
